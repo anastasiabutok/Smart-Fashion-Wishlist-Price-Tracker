@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb, createStore } from './db.js';
 import { rankSources, atOrBelowTarget } from './pricing.js';
 import { extractFromUrl, downloadImage, matchProduct, parsePrice, shopFromHost, fetchHtml, coloursMatch } from './extract.js';
-import { suggestMatches, pairKey, sameItemScore, searchQueries } from './match.js';
+import { suggestMatches, pairKey, sameItemScore, searchQueries, typeWord, sameBrandAndType } from './match.js';
 import { SEARCHABLE_SHOPS, searchUrl, parseSearchResults } from './search.js';
 import { GOOGLE_SHOPPING, hasShoppingKey, searchGoogleShopping, shoppingPageUrl } from './shopping.js';
 
@@ -354,8 +354,12 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
             if (hasShoppingKey()) {
               const plain = (s) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
               const searched = new Set(out.filter((e) => e.results.length).map((e) => e.shop));
-              let entry = { shop: GOOGLE_SHOPPING, query: queries[0], url: shoppingPageUrl(queries[0]), results: [], other_colours: [] };
-              for (const query of queries) {
+              // The product type helps Google a lot ("... miller reversible belt" finds belts, without it
+              // sandals). At most two searches per click, to save the monthly allowance.
+              const type = typeWord(me);
+              const googleQueries = [...new Set([type ? `${queries[0]} ${type}` : queries[0], queries[0]])].slice(0, 2);
+              let entry = { shop: GOOGLE_SHOPPING, query: googleQueries[0], url: shoppingPageUrl(googleQueries[0]), results: [], other_colours: [], similar: [] };
+              for (const query of googleQueries) {
                 try {
                   const found = (await searchGoogleShopping(query, { fetchFn, ratesFn }))
                     .filter((r) => !have.has(r.shop) && !searched.has(r.shop) && !known.has(r.url))
@@ -370,8 +374,15 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
                   // One line per shop and price: Google often lists the same offer twice.
                   const seen = new Set();
                   const unique = ranked.filter((r) => { const k = `${r.shop}|${r.price}`; if (seen.has(k)) return false; seen.add(k); return true; });
-                  entry = { shop: GOOGLE_SHOPPING, query, url: shoppingPageUrl(query), ...exactFirst(unique.filter((r) => r.colour_ok), 12), other_colours: unique.filter((r) => !r.colour_ok).slice(0, 6).sort(byPrice) };
-                  if (unique.length) break;
+                  const listed = exactFirst(unique.filter((r) => r.colour_ok), 12);
+                  // Same brand and type, but the title does not name the model: shown as similar, to check.
+                  const shown = new Set(unique.map((r) => r.url));
+                  const sameKind = found
+                    .filter((r) => !shown.has(r.url) && sameBrandAndType(me, r.scoreAs))
+                    .filter((r) => { const k = `${r.shop}|${r.price}`; if (seen.has(k)) return false; seen.add(k); return true; })
+                    .map(({ scoreAs, ...r }) => r);
+                  entry = { shop: GOOGLE_SHOPPING, query, url: shoppingPageUrl(query), results: listed.results, similar: [...listed.similar, ...sameKind].sort(byPrice).slice(0, 8), other_colours: unique.filter((r) => !r.colour_ok).slice(0, 6).sort(byPrice) };
+                  if (unique.length || sameKind.length) break;
                 } catch (e) {
                   entry = { ...entry, error: e.message || 'Could not search' };
                   break;

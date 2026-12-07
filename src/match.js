@@ -45,6 +45,21 @@ const typeFamilies = (text) => {
 // Name, type and links of a product, whichever it has.
 const typeText = (p) => [p.name, p.type, p.url, ...(p.urls ?? [])].filter(Boolean).join(' ');
 
+// The product type in English, for search words ("belt"), or '' when unknown.
+const TYPE_WORD = { belt: 'belt', bag: 'bag', wallet: 'wallet', watch: 'watch', glasses: 'sunglasses', shoes: 'shoes', gloves: 'gloves', scarf: 'scarf' };
+export function typeWord(p) {
+  const f = [...typeFamilies(typeText(p))].find((t) => TYPE_WORD[t]);
+  return f ? TYPE_WORD[f] : '';
+}
+
+// Same brand and the same kind of product, both known: a product worth showing as "similar" even when
+// its title does not name the model (Google often writes "Double-sided Belt" for a "Miller Reversible").
+export function sameBrandAndType(a, b) {
+  if (!norm(a.brand) || norm(a.brand) !== norm(b.brand)) return false;
+  const ta = typeFamilies(typeText(a)), tb = typeFamilies(typeText(b));
+  return ta.size > 0 && [...ta].some((t) => tb.has(t));
+}
+
 // One shared model word out of four or more ("KIRA" vs "KIRA DIAMOND QUILT ... ZIP CARD CASE") is too weak.
 const MIN_SCORE = 0.25;
 
@@ -75,6 +90,10 @@ export function sameItemScore(a, b, { ignoreColour = false, strict = false } = {
   const na = [...wa].filter((w) => /^\d+$/.test(w)), nb = [...wb].filter((w) => /^\d+$/.test(w));
   if (na.length && nb.length && !na.some((n) => nb.includes(n))) return null;
   if (strict && na.length && !nb.length) return null;
+  // Noisy titles must share the main model name (the first one, "miller" in "... Miller Reversible");
+  // a describing word like "reversible" alone is not enough.
+  const main = [...wa].find((w) => !/^\d+$/.test(w));
+  if (strict && main && !wb.has(main)) return null;
   const shared = [...wa].filter((w) => wb.has(w));
   if (!shared.length) return null;
   const score = shared.length / new Set([...wa, ...wb]).size;

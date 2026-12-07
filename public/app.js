@@ -391,12 +391,12 @@ async function compareInto(box, i, onAdded) {
   };
   const notes = [
     ...r.shops.filter((s) => s.error).map((s) => `${s.shop}: ${s.error}`),
-    ...r.shops.filter((s) => !s.error && !s.results.length).map((s) => `${s.shop}: no match in this colour for “${s.query}”.`),
+    ...r.shops.filter((s) => !s.error && !s.results.length).map((s) => `${s.shop}: no exact match for “${s.query}”${s.similar?.length ? ', similar products below' : ''}${s.other_colours?.length ? ', other colours below' : ''}.`),
     ...(r.note ? [r.note] : []),
     ...(r.google_shopping === false ? ['More shops (Farfetch, Mytheresa and others via Google Shopping) appear here once a SerpApi key is added to the app.'] : []),
   ];
   box.innerHTML = `<h2>Prices, cheapest first</h2>${list.map(row).join('') || '<p class="muted">No prices found.</p>'}`
-    + (similar.length ? `<h2>Similar, same model line</h2><p class="muted">Not the exact style code, so check the photo.</p>${similar.map((x) => row(x, -1)).join('')}` : '')
+    + (similar.length ? `<h2>Similar, check the photo</h2><p class="muted">Same brand and kind of product, but not named exactly the same, so it may be a different model.</p>${similar.map((x) => row(x, -1)).join('')}` : '')
     + (others.length ? `<h2>Same model, other colours</h2>${others.map((x) => row(x, -1)).join('')}` : '')
     + notes.map((t) => `<p class="muted">${esc(t)}</p>`).join('')
     + (r.shops.length ? `<p class="muted">Searched: ${r.shops.map((s) => `<a href="${esc(safeUrl(s.url))}" target="_blank" rel="noopener">${esc(s.shop)}</a>`).join(', ')}. Prices do not include delivery or fees.</p>` : '');

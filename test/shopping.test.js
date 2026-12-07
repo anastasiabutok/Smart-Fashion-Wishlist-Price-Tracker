@@ -53,7 +53,7 @@ test('Compare prices adds Google Shopping shops, with the same checks as everywh
   assert.deepEqual(google.results.map((x) => [x.shop, x.price, x.same_colour]), [['Vitkac', 9476, false], ['Farfetch', 9800, true]]);
   assert.deepEqual(google.other_colours.map((x) => [x.shop, x.price]), [['Mytheresa', 10450]], 'black is listed apart');
   const serp = new URL(asked.find((u) => u.startsWith('https://serpapi.com/')));
-  assert.deepEqual([serp.searchParams.get('engine'), serp.searchParams.get('gl'), serp.searchParams.get('q')], ['google_shopping', 'cz', 'coach brooklyn 39']);
+  assert.deepEqual([serp.searchParams.get('engine'), serp.searchParams.get('gl'), serp.searchParams.get('q')], ['google_shopping', 'cz', 'coach brooklyn 39 bag'], 'the product type is added for Google');
   assert.equal(asked.filter((u) => u.startsWith('https://serpapi.com/')).length, 1, 'one Google search when it finds the model');
 
   const added = (await call('POST', `items/${item.id}/sources`, { shop: 'Farfetch', price: 9800, url: google.results[1].url })).json;
@@ -116,4 +116,33 @@ test('a result with the product\'s style number is the exact item; the rest of t
   const google = (await call('POST', `items/${perry.id}/search-other-shops`)).json.shops.find((s) => s.shop === 'Google Shopping');
   assert.deepEqual(google.results.map((x) => [x.shop, x.price]), [['Gomez.cz', 6399]]);
   assert.deepEqual(google.similar.map((x) => x.shop), ['eBay', 'Espace Cannelle']);
+});
+
+test('same brand and type without the model name is shown as similar, never as a match', async (t) => {
+  const asked = [];
+  const json = { shopping_results: [
+    { title: 'Tory Burch Double-sided Belt Dámské', source: 'Tory Burch Germany', price: '3 050 Kč', extracted_price: 3050, product_link: 'https://www.google.com/shopping/product/s1' },
+    { title: 'Tory Burch Women\'s Miller Sandal', source: 'BlackTree', price: '7 114 Kč', extracted_price: 7114, product_link: 'https://www.google.com/shopping/product/s2' },
+    { title: 'Kožený opasek černý', source: 'Opasky.biz', price: '499 Kč', extracted_price: 499, product_link: 'https://www.google.com/shopping/product/s3' },
+  ] };
+  const call = await app(t, async (u) => { asked.push(decodeURIComponent(String(u))); return String(u).includes('serpapi.com') ? new Response(JSON.stringify(json), { status: 200 }) : new Response('<html></html>', { status: 200 }); }, 'test-key');
+  const belt = (await call('POST', 'items', { name: 'Oboustranný kožený pásek Tory Burch 1" Miller Reversible', brand: 'Tory Burch', color: 'černá', sources: [{ shop: 'Answear', price: 6299, url: 'https://answear.cz/p/oboustranny-kozeny-pasek-tory-burch-miller-reversible-cerna-1' }] })).json;
+  const google = (await call('POST', `items/${belt.id}/search-other-shops`)).json.shops.find((s) => s.shop === 'Google Shopping');
+  assert.equal(google.query, 'tory burch miller reversible belt');
+  assert.deepEqual(google.results, []);
+  // A Tory Burch belt is similar; sandals are another type; a belt of another brand is not shown.
+  assert.deepEqual(google.similar.map((x) => [x.shop, x.price]), [['Tory Burch Germany', 3050]]);
+  assert.equal(asked.filter((u) => u.includes('serpapi.com')).length, 1, 'stops once something is found');
+});
+
+test('with Google, a describing word alone ("reversible") is not a match; the main model name is needed', async (t) => {
+  const json = { shopping_results: [
+    { title: 'TORY BURCH Dámský pásek Reversible Logo Belt 56644', source: 'Outlet Americas', price: '8 267 Kč', extracted_price: 8267, product_link: 'https://www.google.com/shopping/product/r1' },
+    { title: 'Tory Burch Miller Reversible Belt', source: 'Belt Shop', price: '4 100 Kč', extracted_price: 4100, product_link: 'https://www.google.com/shopping/product/r2' },
+  ] };
+  const call = await app(t, async (u) => (String(u).includes('serpapi.com') ? new Response(JSON.stringify(json), { status: 200 }) : new Response('<html></html>', { status: 200 })), 'test-key');
+  const belt = (await call('POST', 'items', { name: 'Oboustranný kožený pásek Tory Burch 1" Miller Reversible', brand: 'Tory Burch', color: 'černá', sources: [{ shop: 'Answear', price: 6299, url: 'https://answear.cz/p/oboustranny-kozeny-pasek-miller-reversible-cerna-1' }] })).json;
+  const google = (await call('POST', `items/${belt.id}/search-other-shops`)).json.shops.find((s) => s.shop === 'Google Shopping');
+  assert.deepEqual(google.results.map((x) => x.shop), ['Belt Shop']);
+  assert.deepEqual(google.similar.map((x) => x.shop), ['Outlet Americas']);
 });

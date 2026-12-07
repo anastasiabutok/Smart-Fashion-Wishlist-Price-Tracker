@@ -1,28 +1,106 @@
 [
   {
     "href": "https://www.zalando.cz/acme-hebo-jednoduche-tricko-white-ac121d00y-a11.html",
-    "headings": ["Acme", "HEBO - Top - white"],
-    "lines": ["Vyprodáno", "Acme", "HEBO - Top - white", "2 665,00 Kč", "Medián ceny:", "4 100,00 Kč", "-35%", "Size: S"],
-    "image": "https://img01.ztat.net/article/spp-media-p1/aaa/bbb.jpg?imwidth=300"
+    "headings": [
+      "Acme",
+      "HEBO - Top - white"
+    ],
+    "lines": [
+      "Vyprodáno",
+      "Acme",
+      "HEBO - Top - white",
+      "2 665,00 Kč",
+      "Medián ceny:",
+      "4 100,00 Kč",
+      "-35%",
+      "Size: S"
+    ],
+    "image": "https://img01.ztat.net/article/spp-media-p1/aaa/bbb.jpg?imwidth=300",
+    "onWishlist": true
   },
   {
     "href": "https://www.zalando.cz/acme-top-pearl-ac121e035-b11.html?size=34",
-    "headings": ["Acme", "TOP MITZI - Top - pearl"],
-    "lines": ["Výhodná Nabídka", "Acme", "TOP MITZI - Top - pearl", "3 000,00 Kč", "Běžná cena:", "5 000,00 Kč", "-40%", "Poslední nejnižší cena:", "4 000,00 Kč", "-25%", "Size: 34"],
-    "image": "https://img01.ztat.net/article/spp-media-p1/ccc/ddd.jpg?imwidth=300"
+    "headings": [
+      "Acme",
+      "TOP MITZI - Top - pearl"
+    ],
+    "lines": [
+      "Výhodná Nabídka",
+      "Acme",
+      "TOP MITZI - Top - pearl",
+      "3 000,00 Kč",
+      "Běžná cena:",
+      "5 000,00 Kč",
+      "-40%",
+      "Poslední nejnižší cena:",
+      "4 000,00 Kč",
+      "-25%",
+      "Size: 34"
+    ],
+    "image": "https://img01.ztat.net/article/spp-media-p1/ccc/ddd.jpg?imwidth=300",
+    "onWishlist": true
   },
   {
     "href": "https://www.zalando.cz/acme-pasek-nero-ac151d01t-k11.html",
-    "headings": ["Acme", "Pásek - nero"],
-    "lines": ["Novinka", "Acme", "Pásek - nero", "1 999,00 Kč"],
-    "image": "./saved-file.jpg"
+    "headings": [
+      "Acme",
+      "Pásek - nero"
+    ],
+    "lines": [
+      "Novinka",
+      "Acme",
+      "Pásek - nero",
+      "1 999,00 Kč"
+    ],
+    "image": "./saved-file.jpg",
+    "onWishlist": true
   },
   {
     "href": "https://www.zalando.cz/acme-pasek-nero-ac151d01t-k11.html",
-    "headings": ["Acme", "Pásek - nero"],
-    "lines": ["Acme", "Pásek - nero", "1 999,00 Kč"],
-    "image": ""
+    "headings": [
+      "Acme",
+      "Pásek - nero"
+    ],
+    "lines": [
+      "Acme",
+      "Pásek - nero",
+      "1 999,00 Kč"
+    ],
+    "image": "",
+    "onWishlist": true
   },
-  { "href": "https://www.zalando.cz/damske-obleceni/", "headings": [], "lines": ["Doporučujeme"], "image": "" },
-  { "href": "https://www.zalando.cz/acme-coat-ac121b00x-q11.html", "headings": ["Acme"], "lines": ["Acme"], "image": "" }
+  {
+    "href": "https://www.zalando.cz/damske-obleceni/",
+    "headings": [],
+    "lines": [
+      "Doporučujeme"
+    ],
+    "image": "",
+    "onWishlist": true
+  },
+  {
+    "href": "https://www.zalando.cz/acme-coat-ac121b00x-q11.html",
+    "headings": [
+      "Acme"
+    ],
+    "lines": [
+      "Acme"
+    ],
+    "image": "",
+    "onWishlist": true
+  },
+  {
+    "href": "https://www.zalando.cz/acme-viewed-coat-ac121b00z-q11.html",
+    "headings": [
+      "Acme",
+      "VIEWED COAT - Kabát - black"
+    ],
+    "lines": [
+      "Acme",
+      "VIEWED COAT - Kabát - black",
+      "4 000,00 Kč"
+    ],
+    "image": "",
+    "onWishlist": false
+  }
 ]

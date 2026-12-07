@@ -137,3 +137,10 @@ test('productCards reads Answear wishlist cards, including prices and sizes writ
     { url: 'https://answear.cz/p/acme-rukavice-damske-kozene-cerne-1000003', brand: 'Acme', name: 'Rukavice dámské kožené', color: 'černá', price_text: '3 699 Kč', size: 'M', sold_out: true, image_url: null },
   ]);
 });
+
+test('products you only viewed are never imported: a card needs a "remove from wishlist" button', () => {
+  const viewed = { href: 'https://answear.cz/p/acme-saty-bila-1000009', headings: [], lines: ['Acme', 'Šaty lněné', '3599 Kč', 'Přidat k oblíbeným'], image: '' };
+  assert.deepEqual(productCards([viewed], 'https://answear.cz/oblibene'), []);
+  assert.deepEqual(productCards([{ ...viewed, onWishlist: false }], 'https://answear.cz/oblibene'), []);
+  assert.equal(productCards([{ ...viewed, onWishlist: true }], 'https://answear.cz/oblibene').length, 1);
+});

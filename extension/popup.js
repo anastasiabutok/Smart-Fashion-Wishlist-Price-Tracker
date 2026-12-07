@@ -1,4 +1,4 @@
-import { productLinks, productCards, CARD_SELECTOR } from './collect.js';
+import { productLinks, productCards, CARD_SELECTOR, REMOVE_SELECTOR } from './collect.js';
 const $ = (id) => document.getElementById(id);
 const saved = await chrome.storage.local.get(['app', 'profile']);
 $('app').value = saved.app || 'http://localhost:3000';
@@ -11,12 +11,12 @@ $('go').onclick = async () => {
   if (!app || !profile) { out.textContent = 'Fill in the app address and your profile name.'; return; }
   await chrome.storage.local.set({ app, profile });
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  out.textContent = 'Reading the products on this page…';
+  out.textContent = 'Reading your wishlist…';
   // Scroll to the bottom first: wishlists often load more items as you scroll.
   const [{ result: page }] = await chrome.scripting.executeScript({
     target: { tabId: tab.id },
-    args: [CARD_SELECTOR],
-    func: async (cardSelector) => {
+    args: [CARD_SELECTOR, REMOVE_SELECTOR],
+    func: async (cardSelector, removeSelector) => {
       for (let i = 0; i < 8; i++) { window.scrollTo(0, document.body.scrollHeight); await new Promise((r) => setTimeout(r, 600)); }
       // Every text of the card in page order, the same way whatever the shop's layout.
       const texts = (el) => {
@@ -35,57 +35,44 @@ $('go').onclick = async () => {
           headings: [...a.querySelectorAll('h3')].map((h) => h.textContent),
           lines: texts(a),
           image: img?.currentSrc || img?.src || '',
+          onWishlist: Boolean(a.querySelector(removeSelector)),
         };
       });
       return { hrefs: [...document.querySelectorAll('a[href]')].map((a) => a.href), cards };
     },
   });
-  const urls = productLinks(page.hrefs, tab.url);
-  if (!urls.length) { out.textContent = 'No products found on this page. Open the wishlist or a list of products in a supported shop.'; return; }
+  // Only products on the wishlist itself are imported. Products you only looked at ("recently
+  // viewed") or that the shop suggests are never sent, and a page without a wishlist sends nothing.
   const cards = productCards(page.cards, tab.url);
-  // When the page has wishlist cards, only those are imported: other products on the page are
-  // suggestions or "recently viewed". Without cards, every product link is read the slow way.
-  const slow = cards.length ? [] : urls;
-  const ignored = cards.length ? urls.filter((u) => !cards.some((c) => c.url === u)).length : 0;
-
-  const post = async (path, body) => {
-    const res = await fetch(`${app}/api/${path}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-profile': profile }, body: JSON.stringify(body) });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Import failed');
-    return data;
-  };
+  if (!cards.length) {
+    out.textContent = 'No wishlist found on this page. Open your wishlist (favourites) in Zalando or Answear, then click Send.';
+    return;
+  }
+  const other = productLinks(page.hrefs, tab.url).filter((u) => !cards.some((c) => c.url === u)).length;
+  const noLink = page.cards.filter((c) => c.onWishlist && !productLinks([c.href], tab.url).length).length;
   try {
     const all = [];
-    // Products read from the page: saved straight away, the shop is not asked for anything.
     for (let i = 0; i < cards.length; i += 25) {
       out.textContent = `Found ${cards.length} products on your wishlist. Saving ${Math.min(i + 25, cards.length)} of ${cards.length}… Keep this window open.`;
-      all.push(...(await post('import-cards', { cards: cards.slice(i, i + 25) })).results);
-    }
-    // Links without a readable card: the app opens each product page, slowly.
-    let rateLimited = false;
-    for (let i = 0; i < slow.length && !rateLimited; i += 20) {
-      out.textContent = `Reading ${slow.length} product pages slowly so the shop does not block it: ${i} done. Keep this window open.`;
-      const data = await post('import', { urls: slow.slice(i, i + 20) });
+      const res = await fetch(`${app}/api/import-cards`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-profile': profile }, body: JSON.stringify({ cards: cards.slice(i, i + 25) }) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Import failed');
       all.push(...data.results);
-      rateLimited = Boolean(data.rate_limited);
     }
     const n = (s) => all.filter((r) => r.status === s).length;
     const added = all.filter((r) => r.status === 'added');
     const noPrice = added.filter((r) => r.price == null).length;
     const noPhoto = added.filter((r) => r.photo === false).length;
     const soldOut = cards.filter((c) => c.sold_out).length;
-    const wanted = cards.length || urls.length;
-    const notTried = n('not tried') + wanted - all.length;
     const firstError = all.find((r) => r.status === 'failed')?.error;
-    out.textContent = `Found ${wanted} products${cards.length ? ' on your wishlist' : ' on this page'}.\nNew in your app: ${n('added')}.\nAlready in your app, skipped: ${n('already in your list')}.`
-      + (ignored ? `\nNot imported: ${ignored} other products shown on the page (for example "Recently viewed").` : '')
+    out.textContent = `Found ${cards.length} products on your wishlist.\nNew in your app: ${n('added')}.\nAlready in your app, skipped: ${n('already in your list')}.`
       + (n('failed') ? `\nCould not be added: ${n('failed')}.` : '')
-      + (notTried ? `\nNot tried yet: ${notTried}.` : '')
+      + (noLink ? `\nNot imported: ${noLink} wishlist products the shop shows as unavailable, without a product page.` : '')
+      + (other ? `\nNot imported: ${other} other products on the page that are not on your wishlist (for example "Recently viewed").` : '')
       + (noPrice ? `\n${noPrice} added without a price (enter it in the app).` : '')
       + (noPhoto ? `\n${noPhoto} added without a photo.` : '')
       + (soldOut ? `\n${soldOut} of them are sold out or no longer available in the shop.` : '')
-      + (firstError ? `\nFirst failure: ${firstError}.` : '')
-      + (rateLimited ? '\nThe shop asked the app to slow down, so it stopped. Wait a while, then click Send again: products already added are skipped.' : '');
+      + (firstError ? `\nFirst failure: ${firstError}.` : '');
   } catch (e) {
     out.textContent = `Could not reach the app (${e.message}). Is it running?`;
   }

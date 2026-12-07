@@ -34,6 +34,10 @@ const PRICE = /\d[\d\s.,]*\s?Kč/;
 // Products shown elsewhere on the page, such as "Recently viewed", are not inside these.
 export const CARD_SELECTOR = 'article, [data-test="favouriteItem"]';
 
+// A card is on the wishlist only if it can be removed from it. "Recently viewed" and suggestion
+// cards have an "add to wishlist" button instead, so they are never imported.
+export const REMOVE_SELECTOR = '[aria-label="Odebrat položku"], [data-test="favouriteActionButtonRemove"]';
+
 // "Velikost: S" can be one text or two ("Velikost:", "S").
 function valueAfter(lines, label) {
   const i = lines.findIndex((l) => l.toLowerCase().startsWith(label));
@@ -72,8 +76,9 @@ function answearCard(raw, lines) {
 }
 
 // Reads products from the cards of a wishlist page, so the app does not have to open every product
-// page (shops block that after a few pages). Each raw card is { href, headings, lines, image }:
-// its link, its h3 texts, all its texts in page order, and its photo address.
+// page (shops block that after a few pages). Each raw card is { href, headings, lines, image, onWishlist }:
+// its link, its h3 texts, all its texts in page order, its photo address, and whether it has a
+// "remove from wishlist" button. Cards without that button are skipped.
 export function productCards(rawCards, pageUrl) {
   let host;
   try { host = new URL(pageUrl).hostname; } catch { return []; }
@@ -82,7 +87,8 @@ export function productCards(rawCards, pageUrl) {
   const out = [];
   const seen = new Set();
   for (const raw of Array.isArray(rawCards) ? rawCards : []) {
-    const [url] = productLinks([raw?.href ?? ''], pageUrl);
+    if (raw?.onWishlist !== true) continue;
+    const [url] = productLinks([raw.href ?? ''], pageUrl);
     if (!url || seen.has(url)) continue;
     const card = read(raw, (raw.lines ?? []).map(clean).filter(Boolean));
     if (!card?.brand || !card.name) continue;

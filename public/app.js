@@ -372,6 +372,8 @@ async function compareInto(box, i, onAdded) {
   const inAppUrls = new Set(inApp.map((x) => x.url));
   const found = r.shops.flatMap((s) => s.results).filter((x) => !inAppUrls.has(x.url));
   const others = r.shops.flatMap((s) => s.other_colours ?? []).filter((x) => !inAppUrls.has(x.url)).sort((x, y) => (x.price ?? Infinity) - (y.price ?? Infinity));
+  // When a shop's result carries the product's style code, the rest of the model line is only similar.
+  const similar = r.shops.flatMap((s) => s.similar ?? []).filter((x) => !inAppUrls.has(x.url)).sort((x, y) => (x.price ?? Infinity) - (y.price ?? Infinity));
   const list = [...saved, ...inApp, ...found].sort((x, y) => (x.price ?? Infinity) - (y.price ?? Infinity));
   const addable = [];
   const row = (x, n) => {
@@ -394,6 +396,7 @@ async function compareInto(box, i, onAdded) {
     ...(r.google_shopping === false ? ['More shops (Farfetch, Mytheresa and others via Google Shopping) appear here once a SerpApi key is added to the app.'] : []),
   ];
   box.innerHTML = `<h2>Prices, cheapest first</h2>${list.map(row).join('') || '<p class="muted">No prices found.</p>'}`
+    + (similar.length ? `<h2>Similar, same model line</h2><p class="muted">Not the exact style code, so check the photo.</p>${similar.map((x) => row(x, -1)).join('')}` : '')
     + (others.length ? `<h2>Same model, other colours</h2>${others.map((x) => row(x, -1)).join('')}` : '')
     + notes.map((t) => `<p class="muted">${esc(t)}</p>`).join('')
     + (r.shops.length ? `<p class="muted">Searched: ${r.shops.map((s) => `<a href="${esc(safeUrl(s.url))}" target="_blank" rel="noopener">${esc(s.shop)}</a>`).join(', ')}. Prices do not include delivery or fees.</p>` : '');

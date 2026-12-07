@@ -28,11 +28,11 @@ const modelWords = (item) => {
 // item as a watch or sandals, even when both are a "Miller".
 const TYPE_FAMILIES = {
   belt: 'pasek opasek belt',
-  bag: 'kabelka kabelky taska tasky bag tote crossbody shopper hobo clutch kosikova batoh backpack',
+  bag: 'kabelka kabelky taska tasky bag bags tote crossbody shopper hobo clutch kosikova batoh backpack satchel purse handbag',
   wallet: 'penezenka wallet pouzdro card holder klicenka',
   watch: 'hodinky watch watches',
   glasses: 'bryle sunglasses',
-  shoes: 'boty obuv baleriny tenisky sneakers sandaly sandals pantofle slide slides flats loafers mokasiny lodicky pumps kozacky boots',
+  shoes: 'boty obuv baleriny tenisky sneaker sneakers sandal sandals sandaly sandale pantofle zabky slide slides flat flats loafer loafers mokasiny lodicky pump pumps kozacky boot boots wedge wedges mule mules heel heels flip flop flops espadrilles espadrilky',
   jewellery: 'naramek bracelet nausnice earrings nahrdelnik necklace prsten ring',
   clothes: 'svetr sweater saty dress sukne skirt bunda jacket kalhoty trousers tricko top kosile shirt halenka kardigan cardigan mikina kabat coat',
   gloves: 'rukavice gloves',
@@ -50,19 +50,31 @@ const MIN_SCORE = 0.25;
 
 export const pairKey = (x, y) => (x < y ? `${x}-${y}` : `${y}-${x}`);
 
+// Style codes: letters and digits together, like Coach's "cu044" or Zalando's "t0751h0s6", found in
+// names and links. The same code at two shops is the same product.
+// Brands also use plain style numbers of 5-6 digits (Tory Burch "175544").
+const styleCodes = (p) => new Set(norm(typeText(p)).split(' ').filter((w) => (w.length >= 4 && w.length <= 12 && /\d/.test(w) && /[a-z]/.test(w)) || /^\d{5,6}$/.test(w)));
+
 // How likely two products (from different shops) are the same item: { shared, score }, or null when
 // the brand differs, the colours clearly differ, or too few model words match.
 // With { ignoreColour: true } it only asks "same model?", for showing other colours of a model.
-export function sameItemScore(a, b, { ignoreColour = false } = {}) {
+// { strict: true } is for noisy titles (Google Shopping): the other product must name its type, and
+// carry the model number when this one has one, unless both share a style code.
+export function sameItemScore(a, b, { ignoreColour = false, strict = false } = {}) {
   if (!norm(a.brand) || norm(a.brand) !== norm(b.brand)) return null;
   if (!ignoreColour && a.color && b.color && coloursDiffer(a.color, b.color)) return null;
   // Different kinds of product (belt and watch) are never the same item. Unknown types prove nothing.
   const ta = typeFamilies(typeText(a)), tb = typeFamilies(typeText(b));
   if (ta.size && tb.size && ![...ta].some((t) => tb.has(t))) return null;
+  const sb = styleCodes(b);
+  const code = [...styleCodes(a)].find((c) => sb.has(c));
+  if (code) return { shared: [code], score: 1, exact: true };
+  if (strict && ta.size && !tb.size) return null;
   const wa = modelWords(a), wb = modelWords(b);
   // Model numbers must agree: a "Brooklyn 39" is not a "Brooklyn 26" (a different size of bag).
   const na = [...wa].filter((w) => /^\d+$/.test(w)), nb = [...wb].filter((w) => /^\d+$/.test(w));
   if (na.length && nb.length && !na.some((n) => nb.includes(n))) return null;
+  if (strict && na.length && !nb.length) return null;
   const shared = [...wa].filter((w) => wb.has(w));
   if (!shared.length) return null;
   const score = shared.length / new Set([...wa, ...wb]).size;

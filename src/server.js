@@ -305,6 +305,14 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
             const have = new Set(mySources.map((s) => s.shop));
             const known = new Set(mySources.map((s) => s.url));
             const byPrice = (x, y) => (x.price ?? Infinity) - (y.price ?? Infinity);
+            // When some results share the product's style code they are the exact item: only those are
+            // listed as matches, and the rest of the model line goes to "similar".
+            const exactFirst = (matches, limit) => {
+              const exact = matches.filter((r) => r.match.exact);
+              return exact.length
+                ? { results: exact.sort(byPrice), similar: matches.filter((r) => !r.match.exact).slice(0, 8).sort(byPrice) }
+                : { results: matches.slice(0, limit).sort(byPrice), similar: [] };
+            };
             // Products already in the app that look like the same item at another shop (for example
             // the same belt on the other wishlist). Shown in the list; combining is on "Same item?".
             const inApp = store.listItems(profile).filter((o) => o.id !== itemId).flatMap((o) => {
@@ -331,7 +339,7 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
                     // The closest matches are kept, then shown cheapest first.
                     .sort((x, y) => (y.same_colour - x.same_colour) || (y.match.score - x.match.score));
                   // Possible matches; the same model in a clearly different colour is listed apart.
-                  entry = { shop, query, url: searchUrl(shop, query), results: sameModel.filter((r) => r.colour_ok).slice(0, 8).sort(byPrice), other_colours: sameModel.filter((r) => !r.colour_ok).slice(0, 6).sort(byPrice) };
+                  entry = { shop, query, url: searchUrl(shop, query), ...exactFirst(sameModel.filter((r) => r.colour_ok), 8), other_colours: sameModel.filter((r) => !r.colour_ok).slice(0, 6).sort(byPrice) };
                   if (sameModel.length) break;
                 } catch (e) {
                   const slowDown = e.shopStatus === 429;
@@ -351,16 +359,18 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
                 try {
                   const found = (await searchGoogleShopping(query, { fetchFn, ratesFn }))
                     .filter((r) => !have.has(r.shop) && !searched.has(r.shop) && !known.has(r.url))
+                    // Used and second-hand offers are not the item you want new.
+                    .filter((r) => !/\b(used|pre-?owned|pre-?loved|second[- ]?hand|vintage|použit[ýáé]?|bazar)\b|二手|中古/i.test(r.name))
                     .map((r) => ({ ...r, scoreAs: { ...r, brand: plain(r.name).includes(plain(item.brand)) ? item.brand : null, color: r.name } }));
                   const ranked = found
-                    .map((r) => ({ ...r, match: sameItemScore(me, r.scoreAs, { ignoreColour: true }), colour_ok: Boolean(sameItemScore(me, r.scoreAs)), same_colour: Boolean(item.color && coloursMatch(item.color, r.scoreAs.color)) }))
+                    .map((r) => ({ ...r, match: sameItemScore(me, r.scoreAs, { ignoreColour: true, strict: true }), colour_ok: Boolean(sameItemScore(me, r.scoreAs, { strict: true })), same_colour: Boolean(item.color && coloursMatch(item.color, r.scoreAs.color)) }))
                     .filter((r) => r.match)
                     .sort((x, y) => (y.same_colour - x.same_colour) || (y.match.score - x.match.score))
                     .map(({ scoreAs, ...r }) => r);
                   // One line per shop and price: Google often lists the same offer twice.
                   const seen = new Set();
                   const unique = ranked.filter((r) => { const k = `${r.shop}|${r.price}`; if (seen.has(k)) return false; seen.add(k); return true; });
-                  entry = { shop: GOOGLE_SHOPPING, query, url: shoppingPageUrl(query), results: unique.filter((r) => r.colour_ok).slice(0, 12).sort(byPrice), other_colours: unique.filter((r) => !r.colour_ok).slice(0, 6).sort(byPrice) };
+                  entry = { shop: GOOGLE_SHOPPING, query, url: shoppingPageUrl(query), ...exactFirst(unique.filter((r) => r.colour_ok), 12), other_colours: unique.filter((r) => !r.colour_ok).slice(0, 6).sort(byPrice) };
                   if (unique.length) break;
                 } catch (e) {
                   entry = { ...entry, error: e.message || 'Could not search' };

@@ -79,3 +79,41 @@ test('a SerpApi problem (used-up searches, wrong key) is explained, never with t
   assert.match(google.error, /Invalid API key/);
   assert.ok(!google.error.includes('secret-123'));
 });
+
+test('Google results must name the same product type, carry the model number or style code, and be new', async (t) => {
+  const json = { shopping_results: [
+    { title: 'Tory Burch Women\'s Miller Wedge', source: 'StyleMe', price: '7 047 Kč', extracted_price: 7047, product_link: 'https://www.google.com/shopping/product/a' },
+    { title: 'Tory Burch Miller Reversible Belt Black', source: 'Belt Shop', price: '4 100 Kč', extracted_price: 4100, product_link: 'https://www.google.com/shopping/product/b' },
+    { title: 'Tory Burch Miller Reversible Belt - used', source: 'eBay', price: '1 500 Kč', extracted_price: 1500, product_link: 'https://www.google.com/shopping/product/c' },
+    { title: 'Tory Burch 拖鞋 MILLER 全新【二手】', source: 'ZenLuxe.jp', price: '5 134 Kč', extracted_price: 5134, product_link: 'https://www.google.com/shopping/product/d' },
+    { title: 'Tory Burch Miller Reversible', source: 'Unknown Type Shop', price: '3 900 Kč', extracted_price: 3900, product_link: 'https://www.google.com/shopping/product/e' },
+  ] };
+  const call = await app(t, async (u) => (String(u).includes('serpapi.com') ? new Response(JSON.stringify(json), { status: 200 }) : new Response('<html></html>', { status: 200 })), 'test-key');
+  const belt = (await call('POST', 'items', { name: 'Oboustranný kožený pásek Tory Burch 1" Miller Reversible', brand: 'Tory Burch', color: 'černá', sources: [{ shop: 'Answear', price: 6299, url: 'https://answear.cz/p/oboustranny-kozeny-pasek-tory-burch-miller-reversible-cerna-1' }] })).json;
+  const google = (await call('POST', `items/${belt.id}/search-other-shops`)).json.shops.find((s) => s.shop === 'Google Shopping');
+  // Sandals: wrong type. "used" and "二手": second-hand. No type named in a noisy title: left out.
+  assert.deepEqual(google.results.map((x) => x.shop), ['Belt Shop']);
+
+  const codeJson = { shopping_results: [
+    { title: 'kabelka Ženy Coach Brooklyn CU044', source: 'cz.wardow.com', price: '9 900 Kč', extracted_price: 9900, product_link: 'https://www.google.com/shopping/product/f' },
+    { title: 'Coach Ženy Plážová taška Brooklyn', source: 'Gomez.cz', price: '7 399 Kč', extracted_price: 7399, product_link: 'https://www.google.com/shopping/product/g' },
+  ] };
+  const call2 = await app(t, async (u) => (String(u).includes('serpapi.com') ? new Response(JSON.stringify(codeJson), { status: 200 }) : new Response('<html></html>', { status: 200 })), 'test-key');
+  const bag = (await call2('POST', 'items', { ...brooklyn, sources: [{ shop: 'Answear', price: 10399, url: 'https://answear.cz/p/kozena-kabelka-coach-brooklyn-shoulder-bag-39-hneda-barva-cu044-1363865' }] })).json;
+  const g2 = (await call2('POST', `items/${bag.id}/search-other-shops`)).json.shops.find((s) => s.shop === 'Google Shopping');
+  // Style code CU044 = this exact bag. The beach bag names no model number 39: left out.
+  assert.deepEqual(g2.results.map((x) => x.shop), ['cz.wardow.com']);
+});
+
+test('a result with the product\'s style number is the exact item; the rest of the line is only similar', async (t) => {
+  const json = { shopping_results: [
+    { title: 'Kabelka Tory Burch Perry 175544', source: 'Gomez.cz', price: '6 399 Kč', extracted_price: 6399, product_link: 'https://www.google.com/shopping/product/p1' },
+    { title: 'Tory Burch Perry Mini Tote Bag', source: 'eBay', price: '4 601 Kč', extracted_price: 4601, product_link: 'https://www.google.com/shopping/product/p2' },
+    { title: 'Tory Burch Perry Satchel Bag', source: 'Espace Cannelle', price: '12 320 Kč', extracted_price: 12320, product_link: 'https://www.google.com/shopping/product/p3' },
+  ] };
+  const call = await app(t, async (u) => (String(u).includes('serpapi.com') ? new Response(JSON.stringify(json), { status: 200 }) : new Response('<html></html>', { status: 200 })), 'test-key');
+  const perry = (await call('POST', 'items', { name: 'Kožená kabelka Tory Burch Perry', brand: 'Tory Burch', color: 'černá', sources: [{ shop: 'Answear', price: 10990, url: 'https://answear.cz/p/kozena-kabelka-tory-burch-perry-cerna-barva-175544-001-1545277' }] })).json;
+  const google = (await call('POST', `items/${perry.id}/search-other-shops`)).json.shops.find((s) => s.shop === 'Google Shopping');
+  assert.deepEqual(google.results.map((x) => [x.shop, x.price]), [['Gomez.cz', 6399]]);
+  assert.deepEqual(google.similar.map((x) => x.shop), ['eBay', 'Espace Cannelle']);
+});

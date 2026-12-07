@@ -63,6 +63,18 @@ export function openDb(path = 'data.sqlite') {
   // target_notified = the price an alert email was last sent for, so the same price is not emailed twice.
   const itemColumns = db.prepare('PRAGMA table_info(items)').all().map((c) => c.name);
   if (!itemColumns.includes('target_notified')) db.exec('ALTER TABLE items ADD COLUMN target_notified REAL');
+  // Watch list: starred items are compared across shops automatically. watch_best = the cheapest offer
+  // elsewhere at the last check (JSON), watch_notified = its delivered price when it was last emailed.
+  if (!itemColumns.includes('watched')) db.exec('ALTER TABLE items ADD COLUMN watched INTEGER NOT NULL DEFAULT 0');
+  if (!itemColumns.includes('watch_checked_at')) db.exec('ALTER TABLE items ADD COLUMN watch_checked_at TEXT');
+  if (!itemColumns.includes('watch_best')) db.exec('ALTER TABLE items ADD COLUMN watch_best TEXT');
+  if (!itemColumns.includes('watch_notified')) db.exec('ALTER TABLE items ADD COLUMN watch_notified REAL');
+  // Weekly email of price drops and new sales: on unless switched off; when it was last sent and which
+  // items were in it as "on sale" (so a sale is announced once).
+  const settingColumns = db.prepare('PRAGMA table_info(profile_settings)').all().map((c) => c.name);
+  if (!settingColumns.includes('digest')) db.exec('ALTER TABLE profile_settings ADD COLUMN digest INTEGER NOT NULL DEFAULT 1');
+  if (!settingColumns.includes('digest_sent_at')) db.exec('ALTER TABLE profile_settings ADD COLUMN digest_sent_at TEXT');
+  if (!settingColumns.includes('digest_sale_ids')) db.exec('ALTER TABLE profile_settings ADD COLUMN digest_sale_ids TEXT');
   return db;
 }
 
@@ -128,7 +140,30 @@ export function createStore(db) {
       q('UPDATE sources SET availability = ? WHERE id = ?').run(availability, sourceId);
     },
     settings(profile) {
-      return q('SELECT email FROM profile_settings WHERE profile = ?').get(profile) ?? { email: null };
+      const r = q('SELECT email, digest, digest_sent_at, digest_sale_ids FROM profile_settings WHERE profile = ?').get(profile);
+      return { email: r?.email ?? null, digest: r ? Boolean(r.digest) : true, digest_sent_at: r?.digest_sent_at ?? null, digest_sale_ids: JSON.parse(r?.digest_sale_ids ?? '[]') };
+    },
+    setDigest(profile, on) {
+      q('INSERT INTO profile_settings (profile, digest) VALUES (?, ?) ON CONFLICT(profile) DO UPDATE SET digest = excluded.digest').run(profile, on ? 1 : 0);
+    },
+    setDigestSent(profile, at, saleIds) {
+      q('INSERT INTO profile_settings (profile, digest_sent_at, digest_sale_ids) VALUES (?, ?, ?) ON CONFLICT(profile) DO UPDATE SET digest_sent_at = excluded.digest_sent_at, digest_sale_ids = excluded.digest_sale_ids')
+        .run(profile, at, JSON.stringify(saleIds));
+    },
+    profiles() {
+      return q('SELECT DISTINCT profile FROM items').all().map((r) => r.profile);
+    },
+    setWatched(profile, id, on) {
+      q('UPDATE items SET watched = ?, watch_notified = CASE WHEN ? THEN watch_notified ELSE NULL END WHERE profile = ? AND id = ?').run(on ? 1 : 0, on ? 1 : 0, profile, id);
+    },
+    watchedItems(profile) {
+      return q('SELECT * FROM items WHERE profile = ? AND watched = 1 ORDER BY watch_checked_at IS NOT NULL, watch_checked_at').all(profile);
+    },
+    setWatchResult(profile, id, best, at) {
+      q('UPDATE items SET watch_best = ?, watch_checked_at = ? WHERE profile = ? AND id = ?').run(best ? JSON.stringify(best) : null, at, profile, id);
+    },
+    setWatchNotified(profile, id, total) {
+      q('UPDATE items SET watch_notified = ? WHERE profile = ? AND id = ?').run(total, profile, id);
     },
     setEmail(profile, email) {
       q('INSERT INTO profile_settings (profile, email) VALUES (?, ?) ON CONFLICT(profile) DO UPDATE SET email = excluded.email').run(profile, email);

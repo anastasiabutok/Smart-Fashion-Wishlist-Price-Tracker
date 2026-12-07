@@ -10,7 +10,8 @@ import { suggestMatches, pairKey, sameItemScore, searchQueries, typeWord, sameBr
 import { SEARCHABLE_SHOPS, searchUrl, parseSearchResults } from './search.js';
 import { hasEmailKey, validEmail, targetEmail, sendEmail } from './notify.js';
 import { KNOWN_SHOPS, CUSTOMS, COUNTRY } from '../public/delivery.js';
-import { GOOGLE_SHOPPING, hasShoppingKey, searchGoogleShopping, productStores, shoppingPageUrl } from './shopping.js';
+import { GOOGLE_SHOPPING, hasShoppingKey, searchGoogleShopping, productStores, shoppingPageUrl, searchesLeft } from './shopping.js';
+import { bestElsewhere, watchHit, watchEmail, digestPicks, digestEmail, WATCH_MAX, WATCH_EVERY_HOURS, WATCH_PER_RUN, SEARCHES_RESERVE, DIGEST_EVERY_DAYS, DROP_SHARE, SALE_PERCENT } from './alerts.js';
 
 const PUBLIC_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..', 'public');
 const MIME = {
@@ -135,6 +136,8 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
       // On sale: the cheapest shop you can buy from shows its own usual price above today's price.
       sale: saleOf(ranked.find((r) => r.cheapest)),
       last_price: ranked.find((r) => r.final != null) || null,
+      watched: Boolean(item.watched),
+      watch_best: item.watch_best ? JSON.parse(item.watch_best) : null,
     };
   };
 
@@ -159,7 +162,214 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
     }
   };
 
-  return async (req, res) => {
+  // Compare prices for one product: the shops searched directly, Google Shopping (cached 12 hours) and
+  // your own products that look like the same item. Used by the button and by the watch list.
+  const compareShops = async (profile, item) => {
+    const itemId = item.id;
+    const mySources = store.sourcesFor(itemId);
+    const me = { ...item, urls: mySources.map((s) => s.url) }; // links tell the product type
+    const have = new Set(mySources.map((s) => s.shop));
+    const known = new Set(mySources.map((s) => s.url));
+    const byPrice = (x, y) => (x.price ?? Infinity) - (y.price ?? Infinity);
+    // When some results share the product's style code they are the exact item: only those are
+    // listed as matches, and the rest of the model line goes to "similar".
+    // Otherwise the same model in another size, material or style ("Romy Small" for a "Romy
+    // Pebbled Tote") is only similar.
+    const exactFirst = (matches, limit) => {
+      const exact = matches.filter((r) => r.match.exact);
+      if (exact.length) return { results: exact.sort(byPrice), similar: matches.filter((r) => !r.match.exact).slice(0, 8).sort(byPrice) };
+      const same = matches.filter((r) => !r.match.variant);
+      return { results: same.slice(0, limit).sort(byPrice), similar: matches.filter((r) => r.match.variant).slice(0, 8).sort(byPrice) };
+    };
+    const sameVersion = (r) => !r.match?.variant;
+    // Products already in the app that look like the same item at another shop (for example
+    // the same belt on the other wishlist). Shown in the list; combining is on "Same item?".
+    const inApp = store.listItems(profile).filter((o) => o.id !== itemId).flatMap((o) => {
+      const src = store.sourcesFor(o.id).filter((s) => !have.has(s.shop));
+      const other = { ...o, urls: src.map((s) => s.url) };
+      const m = src.length ? sameItemScore(me, other) : null;
+      if (!m || m.variant) return [];
+      return src.map((s) => ({ item_id: o.id, shop: s.shop, url: s.url, name: o.name, brand: o.brand, color: o.color, price: s.price, image_url: o.image_url, availability: s.availability, same_colour: Boolean(item.color && o.color && coloursMatch(item.color, o.color)) }));
+    }).sort(byPrice);
+    const queries = searchQueries(item);
+    if (!queries.length) return { query: '', shops: [], in_app: inApp, google_shopping: hasShoppingKey(), note: 'This product has no model name to search shops for (only words like "belt" or "bag").' };
+    const shops = SEARCHABLE_SHOPS.filter((s) => !have.has(s));
+    const out = [];
+    for (const shop of shops) {
+      // The full search first; when it finds nothing of this model, one shorter search.
+      let entry;
+      for (const query of queries) {
+        try {
+          const { html } = await fetchHtml(searchUrl(shop, query), { fetchFn });
+          const sameModel = parseSearchResults(shop, html)
+            .filter((r) => !known.has(r.url))
+            .map((r) => ({ ...r, match: sameItemScore(me, r, { ignoreColour: true }), colour_ok: Boolean(sameItemScore(me, r)) }))
+            .filter((r) => r.match)
+            .map((r) => ({ ...r, same_colour: Boolean(item.color && r.color && coloursMatch(item.color, r.color)) }))
+            // The closest matches are kept, then shown cheapest first.
+            .sort((x, y) => (y.same_colour - x.same_colour) || (y.match.score - x.match.score));
+          // Possible matches; the same model in a clearly different colour is listed apart.
+          entry = { shop, query, url: searchUrl(shop, query), ...exactFirst(sameModel.filter((r) => r.colour_ok), 8), other_colours: sameModel.filter((r) => !r.colour_ok && sameVersion(r)).slice(0, 6).sort(byPrice) };
+          if (sameModel.length) break;
+        } catch (e) {
+          const slowDown = e.shopStatus === 429;
+          entry = { shop, query, url: searchUrl(shop, query), results: [], other_colours: [], error: slowDown ? 'The shop asked the app to slow down. Try again in a few minutes.' : (e.message || 'Could not search') };
+          break;
+        }
+      }
+      out.push(entry);
+    }
+    // Many more shops at once from Google Shopping (when a SerpApi key is set). A result counts
+    // only with the product's brand in its title, and passes the same model, type and colour checks.
+    if (hasShoppingKey()) {
+      const plain = (s) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+      const searched = new Set(out.filter((e) => e.results.length).map((e) => e.shop));
+      // Not a shop already on the product, not a shop searched directly, and not used/second-hand.
+      const usable = (r) => !have.has(r.shop) && !searched.has(r.shop) && !known.has(r.url) && !USED_OFFER.test(r.name);
+      const scored = (r) => ({ ...r, scoreAs: { ...r, brand: plain(r.name).includes(plain(item.brand)) ? item.brand : null, color: r.name } });
+      const cacheKey = `${profile}|${itemId}`;
+      const cached = googleCache.get(cacheKey);
+      let entry;
+      if (cached && Date.now() - cached.at < GOOGLE_CACHE_MS) {
+        // Clicked again within 12 hours: the same answer, without using more searches.
+        const keep = (list) => (list ?? []).filter(usable);
+        entry = { ...cached.entry, results: keep(cached.entry.results), similar: keep(cached.entry.similar), other_colours: keep(cached.entry.other_colours), from_cache: true };
+      } else {
+        // First the product's own name as the brand writes it, with the type in English
+        // ('Tory Burch 1" Miller Reversible belt'), then the short model search with the type.
+        // At most two searches, plus two product pages, per click.
+        const type = typeWord(me);
+        const googleQueries = [...new Set([googleQuery(me), type ? `${queries[0]} ${type}` : queries[0]].filter(Boolean))].slice(0, 2);
+        entry = { shop: GOOGLE_SHOPPING, query: googleQueries[0], url: shoppingPageUrl(googleQueries[0]), results: [], other_colours: [], similar: [] };
+        const rank = (found) => found
+          .map((r) => {
+            const match = sameItemScore(me, r.scoreAs, { ignoreColour: true, strict: true }) || r.groupMatch || null;
+            const colourOk = Boolean(match) && !(item.color && coloursDiffer(item.color, r.scoreAs.color));
+            return { ...r, match, colour_ok: colourOk, same_colour: Boolean(item.color && coloursMatch(item.color, r.scoreAs.color)) };
+          })
+          .filter((r) => r.match)
+          .sort((x, y) => (y.same_colour - x.same_colour) || (y.match.score - x.match.score));
+        for (const query of googleQueries) {
+          try {
+            let found = (await searchGoogleShopping(query, { fetchFn, ratesFn })).filter(usable).map(scored);
+            let ranked = rank(found);
+            if (!ranked.some((r) => r.colour_ok)) {
+              // Google's summaries are vague ("Belt Dámské TORY BURCH"). Its page for such a product
+              // lists every shop with its own title; when one of them names the model, Google has
+              // grouped them all as this same product.
+              const groups = found.filter((r) => r.token && sameBrandAndType(me, r.scoreAs)).sort((x, y) => y.multiple - x.multiple).slice(0, 2);
+              for (const g of groups) {
+                const stores = (await productStores(g.token, { fetchFn, ratesFn })).filter(usable).map(scored);
+                const groupMatch = stores.map((s) => sameItemScore(me, s.scoreAs, { ignoreColour: true, strict: true })).find(Boolean) ?? null;
+                found = [...found.filter((r) => r !== g), ...stores.map((s) => ({ ...s, groupMatch }))];
+              }
+              ranked = rank(found);
+            }
+            // A result that only links to Google's page keeps its product token for /go.
+            const clean = ({ scoreAs, groupMatch, token, multiple, ...r }) => {
+              if (!token || !isGoogleLink(r.url)) return r;
+              shopTokens.set(token, Date.now());
+              return { ...r, go: token };
+            };
+            // One line per shop and price: Google often lists the same offer twice.
+            const seen = new Set();
+            const unique = ranked.filter((r) => { const k = `${r.shop}|${r.price}`; if (seen.has(k)) return false; seen.add(k); return true; }).map(clean);
+            const listed = exactFirst(unique.filter((r) => r.colour_ok), 12);
+            // Same brand and type, but the title does not name the model: shown as similar, to check.
+            const shown = new Set(unique.map((r) => r.url));
+            const sameKind = found
+              .filter((r) => !shown.has(r.url) && sameBrandAndType(me, r.scoreAs))
+              .filter((r) => { const k = `${r.shop}|${r.price}`; if (seen.has(k)) return false; seen.add(k); return true; })
+              .map(clean);
+            entry = { shop: GOOGLE_SHOPPING, query, url: shoppingPageUrl(query), results: listed.results, similar: [...listed.similar, ...sameKind.sort(byPrice)].slice(0, 12), other_colours: unique.filter((r) => !r.colour_ok && sameVersion(r)).slice(0, 6).sort(byPrice) };
+            if (unique.length || sameKind.length) break;
+          } catch (e) {
+            entry = { ...entry, error: e.message || 'Could not search' };
+            break;
+          }
+        }
+        if (!entry.error) googleCache.set(cacheKey, { at: Date.now(), entry });
+      }
+      out.push(entry);
+    }
+    return { query: queries[0], shops: out, in_app: inApp, google_shopping: hasShoppingKey() };
+  };
+
+  // ---- Watch list and weekly email (run every hour by the server, see runAlerts) ----
+  const appUrlDefault = () => process.env.APP_URL || `http://localhost:${process.env.PORT || 3000}`;
+  const eurRate = async () => (await (ratesFn ?? czkRates)().catch(() => null))?.EUR ?? 25;
+  let searchesCache = { at: 0, left: null };
+  const googleSearchesLeft = async (fresh = false) => {
+    if (!hasShoppingKey()) return null;
+    if (fresh || Date.now() - searchesCache.at > 60 * 60 * 1000) searchesCache = { at: Date.now(), left: await searchesLeft({ fetchFn }) };
+    return searchesCache.left;
+  };
+  // Saves the cheapest offer elsewhere from a comparison (your click or the timer) on a starred item.
+  const recordWatch = async (profile, item, compare) => {
+    const offer = bestElsewhere(compare, { overrides: store.deliveryOverrides(profile), eurRate: await eurRate(), known: KNOWN_SHOPS });
+    store.setWatchResult(profile, item.id, offer, new Date().toISOString());
+    return offer;
+  };
+  // Compares the starred items that are due (every two days, a few per run) while enough Google searches
+  // are left, and emails the ones cheaper elsewhere. force: those not checked in the last 12 hours.
+  const runWatch = async (profile, { force = false, appUrl = appUrlDefault() } = {}) => {
+    const dueBefore = Date.now() - (force ? 12 : WATCH_EVERY_HOURS) * 3600000;
+    const due = store.watchedItems(profile).filter((i) => !i.watch_checked_at || Date.parse(i.watch_checked_at) < dueBefore).slice(0, force ? WATCH_MAX : WATCH_PER_RUN);
+    const out = { checked: 0, hits: 0, emailed: 0 };
+    if (!due.length) return out;
+    const left = await googleSearchesLeft(true);
+    if (left != null && left < SEARCHES_RESERVE) return { ...out, skipped: `Only ${left} Google searches left this month; the rest are kept for your own clicks.` };
+    const hits = [];
+    const codes = store.listCodes(profile);
+    for (const item of due) {
+      try {
+        const offer = await recordWatch(profile, item, await compareShops(profile, item));
+        out.checked++;
+        const own = itemView(item, codes).best?.final ?? null;
+        if (watchHit(item, own, offer)) hits.push({ item, offer, own });
+      } catch (e) {
+        out.error = e.message;
+      }
+    }
+    out.hits = hits.length;
+    const email = store.settings(profile).email;
+    if (hits.length && email && hasEmailKey()) {
+      try {
+        await sendEmail({ to: email, ...watchEmail(hits, appUrl) }, { fetchFn: emailFetchFn });
+        for (const h of hits) store.setWatchNotified(profile, h.item.id, h.offer.total);
+        out.emailed = hits.length;
+      } catch (e) { out.error = e.message; }
+    }
+    return out;
+  };
+  // Once a week (when switched on and an email address is set): price drops and new sales.
+  const runDigest = async (profile, { force = false, now = new Date(), appUrl = appUrlDefault() } = {}) => {
+    const st = store.settings(profile);
+    if (!st.digest || !st.email || !hasEmailKey()) return { sent: false, reason: 'off' };
+    if (!force && st.digest_sent_at && now - Date.parse(st.digest_sent_at) < DIGEST_EVERY_DAYS * 86400000 - 3600000) return { sent: false, reason: 'not due' };
+    const codes = store.listCodes(profile);
+    const views = store.listItems(profile).map((i) => itemView(i, codes));
+    // Remember which sales were announced (all current ones), so next week only new ones come.
+    const saleIds = views.filter((v) => v.sale && v.sale.percent >= SALE_PERCENT).map((v) => v.id);
+    // The very first time: only note today's sales; the first email comes a week later with what is new.
+    if (!force && !st.digest_sent_at) { store.setDigestSent(profile, now.toISOString(), saleIds); return { sent: false, reason: 'started' }; }
+    const picks = digestPicks(views, (id) => store.historyFor(id), { now, lastSaleIds: new Set(st.digest_sale_ids) });
+    if (!picks.drops.length && !picks.sales.length) { store.setDigestSent(profile, now.toISOString(), saleIds); return { sent: false, reason: 'nothing new' }; }
+    await sendEmail({ to: st.email, ...digestEmail(picks, appUrl) }, { fetchFn: emailFetchFn });
+    store.setDigestSent(profile, now.toISOString(), saleIds);
+    return { sent: true, drops: picks.drops.length, sales: picks.sales.length };
+  };
+  const runAlerts = async () => {
+    const results = {};
+    for (const profile of store.profiles()) {
+      results[profile] = {};
+      try { results[profile].watch = await runWatch(profile); } catch (e) { results[profile].watch = { error: e.message }; }
+      try { results[profile].digest = await runDigest(profile); } catch (e) { results[profile].digest = { error: e.message }; }
+    }
+    return results;
+  };
+
+  const handler = async (req, res) => {
     try {
       const url = new URL(req.url, 'http://x');
       if (url.pathname === '/go' && req.method === 'GET') {
@@ -261,6 +471,29 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
             store.setDelivery(profile, shop, null);
             return send(res, 200, { overrides: store.deliveryOverrides(profile) });
           }
+        }
+
+        // Alerts page: weekly email on/off, the watch list with its last results, Google searches left.
+        if (kind === 'alerts') {
+          if (!id && method === 'GET') {
+            const st = store.settings(profile);
+            const codes = store.listCodes(profile);
+            return send(res, 200, {
+              email: st.email, email_ready: hasEmailKey(), digest: st.digest, digest_sent_at: st.digest_sent_at,
+              watched: store.watchedItems(profile).map((i) => { const v = itemView(i, codes); return { id: i.id, name: i.name, brand: i.brand, color: i.color, image_url: i.image_url, target_price: i.target_price, best: v.best, sold_out: v.sold_out, watch_best: v.watch_best, watch_checked_at: i.watch_checked_at }; }),
+              searches_left: await googleSearchesLeft(), google: hasShoppingKey(),
+              rules: { watch_max: WATCH_MAX, every_hours: WATCH_EVERY_HOURS, reserve: SEARCHES_RESERVE, drop_percent: Math.round(DROP_SHARE * 100), sale_percent: SALE_PERCENT, digest_days: DIGEST_EVERY_DAYS },
+            });
+          }
+          if (!id && method === 'PUT') {
+            const b = await readBody(req);
+            if (typeof b.digest === 'boolean') store.setDigest(profile, b.digest);
+            return send(res, 200, { digest: store.settings(profile).digest });
+          }
+          // "Check now": the starred items not checked in the last 12 hours.
+          if (id === 'check' && method === 'POST') return send(res, 200, await runWatch(profile, { force: true, appUrl: appUrlOf(req) }));
+          // "Send this week's email now".
+          if (id === 'digest' && method === 'POST') return send(res, 200, await runDigest(profile, { force: true, appUrl: appUrlOf(req) }));
         }
 
         if (kind === 'matches') {
@@ -408,6 +641,12 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
             } else {
               b.target_price = item.target_price; // not part of this change: keep it
             }
+            if (typeof b.watched === 'boolean') {
+              if (b.watched && !item.watched && store.watchedItems(profile).length >= WATCH_MAX) {
+                return send(res, 400, { error: `You can watch up to ${WATCH_MAX} items (Google allows 250 searches a month). Unstar one first.` });
+              }
+              store.setWatched(profile, itemId, b.watched);
+            }
             store.updateItem(profile, itemId, b);
             const alerts = await checkTargets(profile, [itemId], appUrlOf(req));
             return send(res, 200, { ...itemView(store.getItem(profile, itemId), store.listCodes(profile)), alerts });
@@ -434,133 +673,9 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
           // the results that may be the same item, same colour first. Nothing is saved: the person picks
           // one, which is then added as a shop like any other.
           if (sub === 'search-other-shops' && method === 'POST') {
-            const mySources = store.sourcesFor(itemId);
-            const me = { ...item, urls: mySources.map((s) => s.url) }; // links tell the product type
-            const have = new Set(mySources.map((s) => s.shop));
-            const known = new Set(mySources.map((s) => s.url));
-            const byPrice = (x, y) => (x.price ?? Infinity) - (y.price ?? Infinity);
-            // When some results share the product's style code they are the exact item: only those are
-            // listed as matches, and the rest of the model line goes to "similar".
-            // Otherwise the same model in another size, material or style ("Romy Small" for a "Romy
-            // Pebbled Tote") is only similar.
-            const exactFirst = (matches, limit) => {
-              const exact = matches.filter((r) => r.match.exact);
-              if (exact.length) return { results: exact.sort(byPrice), similar: matches.filter((r) => !r.match.exact).slice(0, 8).sort(byPrice) };
-              const same = matches.filter((r) => !r.match.variant);
-              return { results: same.slice(0, limit).sort(byPrice), similar: matches.filter((r) => r.match.variant).slice(0, 8).sort(byPrice) };
-            };
-            const sameVersion = (r) => !r.match?.variant;
-            // Products already in the app that look like the same item at another shop (for example
-            // the same belt on the other wishlist). Shown in the list; combining is on "Same item?".
-            const inApp = store.listItems(profile).filter((o) => o.id !== itemId).flatMap((o) => {
-              const src = store.sourcesFor(o.id).filter((s) => !have.has(s.shop));
-              const other = { ...o, urls: src.map((s) => s.url) };
-              const m = src.length ? sameItemScore(me, other) : null;
-              if (!m || m.variant) return [];
-              return src.map((s) => ({ item_id: o.id, shop: s.shop, url: s.url, name: o.name, brand: o.brand, color: o.color, price: s.price, image_url: o.image_url, availability: s.availability, same_colour: Boolean(item.color && o.color && coloursMatch(item.color, o.color)) }));
-            }).sort(byPrice);
-            const queries = searchQueries(item);
-            if (!queries.length) return send(res, 200, { query: '', shops: [], in_app: inApp, google_shopping: hasShoppingKey(), note: 'This product has no model name to search shops for (only words like "belt" or "bag").' });
-            const shops = SEARCHABLE_SHOPS.filter((s) => !have.has(s));
-            const out = [];
-            for (const shop of shops) {
-              // The full search first; when it finds nothing of this model, one shorter search.
-              let entry;
-              for (const query of queries) {
-                try {
-                  const { html } = await fetchHtml(searchUrl(shop, query), { fetchFn });
-                  const sameModel = parseSearchResults(shop, html)
-                    .filter((r) => !known.has(r.url))
-                    .map((r) => ({ ...r, match: sameItemScore(me, r, { ignoreColour: true }), colour_ok: Boolean(sameItemScore(me, r)) }))
-                    .filter((r) => r.match)
-                    .map((r) => ({ ...r, same_colour: Boolean(item.color && r.color && coloursMatch(item.color, r.color)) }))
-                    // The closest matches are kept, then shown cheapest first.
-                    .sort((x, y) => (y.same_colour - x.same_colour) || (y.match.score - x.match.score));
-                  // Possible matches; the same model in a clearly different colour is listed apart.
-                  entry = { shop, query, url: searchUrl(shop, query), ...exactFirst(sameModel.filter((r) => r.colour_ok), 8), other_colours: sameModel.filter((r) => !r.colour_ok && sameVersion(r)).slice(0, 6).sort(byPrice) };
-                  if (sameModel.length) break;
-                } catch (e) {
-                  const slowDown = e.shopStatus === 429;
-                  entry = { shop, query, url: searchUrl(shop, query), results: [], other_colours: [], error: slowDown ? 'The shop asked the app to slow down. Try again in a few minutes.' : (e.message || 'Could not search') };
-                  break;
-                }
-              }
-              out.push(entry);
-            }
-            // Many more shops at once from Google Shopping (when a SerpApi key is set). A result counts
-            // only with the product's brand in its title, and passes the same model, type and colour checks.
-            if (hasShoppingKey()) {
-              const plain = (s) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-              const searched = new Set(out.filter((e) => e.results.length).map((e) => e.shop));
-              // Not a shop already on the product, not a shop searched directly, and not used/second-hand.
-              const usable = (r) => !have.has(r.shop) && !searched.has(r.shop) && !known.has(r.url) && !USED_OFFER.test(r.name);
-              const scored = (r) => ({ ...r, scoreAs: { ...r, brand: plain(r.name).includes(plain(item.brand)) ? item.brand : null, color: r.name } });
-              const cacheKey = `${profile}|${itemId}`;
-              const cached = googleCache.get(cacheKey);
-              let entry;
-              if (cached && Date.now() - cached.at < GOOGLE_CACHE_MS) {
-                // Clicked again within 12 hours: the same answer, without using more searches.
-                const keep = (list) => (list ?? []).filter(usable);
-                entry = { ...cached.entry, results: keep(cached.entry.results), similar: keep(cached.entry.similar), other_colours: keep(cached.entry.other_colours), from_cache: true };
-              } else {
-                // First the product's own name as the brand writes it, with the type in English
-                // ('Tory Burch 1" Miller Reversible belt'), then the short model search with the type.
-                // At most two searches, plus two product pages, per click.
-                const type = typeWord(me);
-                const googleQueries = [...new Set([googleQuery(me), type ? `${queries[0]} ${type}` : queries[0]].filter(Boolean))].slice(0, 2);
-                entry = { shop: GOOGLE_SHOPPING, query: googleQueries[0], url: shoppingPageUrl(googleQueries[0]), results: [], other_colours: [], similar: [] };
-                const rank = (found) => found
-                  .map((r) => {
-                    const match = sameItemScore(me, r.scoreAs, { ignoreColour: true, strict: true }) || r.groupMatch || null;
-                    const colourOk = Boolean(match) && !(item.color && coloursDiffer(item.color, r.scoreAs.color));
-                    return { ...r, match, colour_ok: colourOk, same_colour: Boolean(item.color && coloursMatch(item.color, r.scoreAs.color)) };
-                  })
-                  .filter((r) => r.match)
-                  .sort((x, y) => (y.same_colour - x.same_colour) || (y.match.score - x.match.score));
-                for (const query of googleQueries) {
-                  try {
-                    let found = (await searchGoogleShopping(query, { fetchFn, ratesFn })).filter(usable).map(scored);
-                    let ranked = rank(found);
-                    if (!ranked.some((r) => r.colour_ok)) {
-                      // Google's summaries are vague ("Belt Dámské TORY BURCH"). Its page for such a product
-                      // lists every shop with its own title; when one of them names the model, Google has
-                      // grouped them all as this same product.
-                      const groups = found.filter((r) => r.token && sameBrandAndType(me, r.scoreAs)).sort((x, y) => y.multiple - x.multiple).slice(0, 2);
-                      for (const g of groups) {
-                        const stores = (await productStores(g.token, { fetchFn, ratesFn })).filter(usable).map(scored);
-                        const groupMatch = stores.map((s) => sameItemScore(me, s.scoreAs, { ignoreColour: true, strict: true })).find(Boolean) ?? null;
-                        found = [...found.filter((r) => r !== g), ...stores.map((s) => ({ ...s, groupMatch }))];
-                      }
-                      ranked = rank(found);
-                    }
-                    // A result that only links to Google's page keeps its product token for /go.
-                    const clean = ({ scoreAs, groupMatch, token, multiple, ...r }) => {
-                      if (!token || !isGoogleLink(r.url)) return r;
-                      shopTokens.set(token, Date.now());
-                      return { ...r, go: token };
-                    };
-                    // One line per shop and price: Google often lists the same offer twice.
-                    const seen = new Set();
-                    const unique = ranked.filter((r) => { const k = `${r.shop}|${r.price}`; if (seen.has(k)) return false; seen.add(k); return true; }).map(clean);
-                    const listed = exactFirst(unique.filter((r) => r.colour_ok), 12);
-                    // Same brand and type, but the title does not name the model: shown as similar, to check.
-                    const shown = new Set(unique.map((r) => r.url));
-                    const sameKind = found
-                      .filter((r) => !shown.has(r.url) && sameBrandAndType(me, r.scoreAs))
-                      .filter((r) => { const k = `${r.shop}|${r.price}`; if (seen.has(k)) return false; seen.add(k); return true; })
-                      .map(clean);
-                    entry = { shop: GOOGLE_SHOPPING, query, url: shoppingPageUrl(query), results: listed.results, similar: [...listed.similar, ...sameKind.sort(byPrice)].slice(0, 12), other_colours: unique.filter((r) => !r.colour_ok && sameVersion(r)).slice(0, 6).sort(byPrice) };
-                    if (unique.length || sameKind.length) break;
-                  } catch (e) {
-                    entry = { ...entry, error: e.message || 'Could not search' };
-                    break;
-                  }
-                }
-                if (!entry.error) googleCache.set(cacheKey, { at: Date.now(), entry });
-              }
-              out.push(entry);
-            }
-            return send(res, 200, { query: queries[0], shops: out, in_app: inApp, google_shopping: hasShoppingKey() });
+            const result = await compareShops(profile, item);
+            if (item.watched) await recordWatch(profile, item, result); // a starred item: this counts as its check
+            return send(res, 200, result);
           }
           if (sub === 'sources' && parts[3] === 'from-link' && method === 'POST') {
             const b = await readBody(req);
@@ -659,10 +774,17 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
       send(res, e.status || 500, { error: String(e.message || e) });
     }
   };
+  handler.runAlerts = runAlerts;
+  return handler;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const store = createStore(openDb(process.env.DB_PATH || 'data.sqlite'));
   const port = Number(process.env.PORT || 3000);
-  http.createServer(createApp(store)).listen(port, '0.0.0.0', () => console.log(`Price tracker on http://localhost:${port}`));
+  const app = createApp(store);
+  http.createServer(app).listen(port, '0.0.0.0', () => console.log(`Price tracker on http://localhost:${port}`));
+  // Watch list and weekly email: every hour, first a few minutes after start.
+  const tick = () => app.runAlerts().then((r) => { for (const [p, x] of Object.entries(r)) if (x.watch?.checked || x.digest?.sent || x.watch?.error || x.digest?.error) console.log(new Date().toISOString(), 'alerts', p, JSON.stringify(x)); }, (e) => console.error('alerts failed', e.message));
+  setTimeout(tick, 3 * 60 * 1000);
+  setInterval(tick, 60 * 60 * 1000);
 }

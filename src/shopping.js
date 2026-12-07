@@ -95,3 +95,18 @@ export const shoppingPageUrl = (query) => `https://www.google.com/search?tbm=sho
 export async function searchGoogleShopping(query, { fetchFn = fetch, ratesFn } = {}) {
   return parseShoppingResults(await serpapi({ engine: 'google_shopping', q: query }, fetchFn), { ratesFn });
 }
+
+// How many Google searches are left this month (SerpApi's account page; asking does not use a search).
+// null when unknown. The watch list leaves a reserve for your own clicks.
+export async function searchesLeft({ fetchFn = fetch } = {}) {
+  const key = process.env.SERPAPI_KEY;
+  if (!key) return null;
+  try {
+    const res = await fetchFn(`https://serpapi.com/account?${new URLSearchParams({ api_key: key })}`, { signal: AbortSignal.timeout(15000) });
+    const j = await res.json();
+    const left = j.total_searches_left ?? j.plan_searches_left;
+    return typeof left === 'number' ? left : null;
+  } catch {
+    return null;
+  }
+}

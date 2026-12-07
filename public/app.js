@@ -12,6 +12,16 @@ const safeUrl = (u) => (/^https?:\/\//i.test(u || '') ? u : '');
 // Photos are either uploaded (served from /uploads/) or an older http(s) link.
 const imgUrl = (u) => (/^\/uploads\/[a-f0-9]{32}\.(jpg|png|webp)$/.test(u || '') ? u : safeUrl(u));
 
+// A starred item's cheapest offer at another shop (last automatic check), when it beats what you can
+// buy it for now (or it is sold out where you have it).
+const cheaperElsewhere = (i) => {
+  const w = i.watch_best;
+  if (!w || w.total == null) return null;
+  const own = i.sold_out ? null : i.best?.final;
+  return own == null || w.total < own * 0.97 ? w : null;
+};
+const when = (t) => (t ? new Date(t).toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'not yet');
+
 // Shrink a photo before upload: phone photos are huge, and 900px is plenty for a card.
 async function shrinkPhoto(file) {
   const bmp = await createImageBitmap(file);
@@ -89,6 +99,8 @@ async function itemsView() {
     last_piece: ['Last piece', (i) => i.sources.some((s) => s.availability === 'last_piece')],
     sold_out: ['Sold out', (i) => i.sold_out],
     target: ['At target price', (i) => i.at_target],
+    watched: ['★ Watched in other shops', (i) => i.watched],
+    elsewhere: ['Cheaper in another shop', (i) => cheaperElsewhere(i) != null],
   };
   const SORT = {
     newest: ['Newest first', (a, b) => b.id - a.id],
@@ -114,7 +126,7 @@ async function itemsView() {
     const lastPiece = b?.availability === 'last_piece';
     return `<a class="tile${i.sold_out ? ' gone' : ''}" href="#/item/${i.id}">
       <div class="tile-img">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : ''}
-        <div class="tile-flags">${i.sold_out ? '<span class="flag">sold out</span>' : ''}${i.sale ? `<span class="flag sale">sale −${i.sale.percent} %</span>` : ''}${drop ? `<span class="flag good">▼ ${Math.round((drop / i.change.from) * 100)} %${recentDrop(i) ? ' new' : ''}</span>` : ''}${lastPiece ? '<span class="flag warn">last piece</span>' : ''}${i.at_target ? '<span class="flag good">at target</span>' : ''}</div></div>
+        <div class="tile-flags">${i.sold_out ? '<span class="flag">sold out</span>' : ''}${i.sale ? `<span class="flag sale">sale −${i.sale.percent} %</span>` : ''}${drop ? `<span class="flag good">▼ ${Math.round((drop / i.change.from) * 100)} %${recentDrop(i) ? ' new' : ''}</span>` : ''}${lastPiece ? '<span class="flag warn">last piece</span>' : ''}${i.at_target ? '<span class="flag good">at target</span>' : ''}${cheaperElsewhere(i) != null ? `<span class="flag good">${money(cheaperElsewhere(i).total)} at ${esc(cheaperElsewhere(i).shop)}</span>` : ''}${i.watched ? '<span class="flag star" title="Watched in other shops">★</span>' : ''}</div></div>
       <div class="tile-brand">${esc(i.brand ?? '')}</div>
       <div class="tile-name">${esc(i.name)}</div>
       <div class="tile-price">${price == null ? '–' : i.sold_out ? `<span class="was">${money(price)}</span>` : money(price)}${i.sale ? ` <span class="strike">${money(i.sale.regular)}</span>` : drop ? ` <span class="strike">${money(i.change.from)}</span>` : ''}</div>
@@ -244,6 +256,8 @@ async function itemView(id) {
       <div class="name">${esc(i.name)}${i.at_target ? '<span class="badge good">at or below target</span>' : ''}</div>
       <div class="mute">${esc([i.brand, i.color].filter(Boolean).join(' · '))}</div>
       ${i.sizes ? `<div class="mute">Sizes: ${esc(i.sizes)}</div>` : ''}
+      <div class="watch-line"><button id="watch" type="button" class="watch${i.watched ? ' on' : ''}" aria-pressed="${i.watched}">${i.watched ? '★ Watching other shops' : '☆ Watch other shops'}</button>
+        <span class="mute small" id="watch-msg">${i.watched ? (i.watch_best ? `Cheapest elsewhere at the last check (${esc(when(i.watch_checked_at))}): ${money(i.watch_best.total)} delivered at ${esc(i.watch_best.shop)}` : `Checked every 2 days; you get an email when another shop is cheaper. Last check: ${esc(when(i.watch_checked_at))}`) : 'Compared across shops every 2 days, with an email when it is cheaper elsewhere.'}</span></div>
       <h2>Shops, cheapest first</h2>${rows || '<p class="mute">No shops yet.</p>'}
     </div>
     <div class="card"><h2 style="margin-top:0">Price trend</h2>${trendSvg(i.history)}</div>
@@ -278,6 +292,13 @@ async function itemView(id) {
       </form>
       <button class="link" data-act="del-item">Delete item</button>
     </div>`;
+
+  view.querySelector('#watch').onclick = async () => {
+    try {
+      await api('PATCH', `/items/${i.id}`, { watched: !i.watched });
+      itemView(id);
+    } catch (err) { view.querySelector('#watch-msg').textContent = err.message; }
+  };
 
   const compareBtn = view.querySelector('#compare');
   compareBtn.onclick = async () => {
@@ -461,6 +482,55 @@ function importView() {
         status.textContent = r.price != null ? `${money(r.price, r.currency || 'CZK')}${convertedFrom(r) ? ` (${convertedFrom(r)})` : ''}` : 'price missing';
       } catch (err) { status.textContent = `failed: ${err.message}`; }
     }
+  };
+}
+
+// Email alerts: the watch list (starred items compared across shops every 2 days) and the weekly email.
+async function alertsView() {
+  titleEl.textContent = 'Alerts';
+  const a = await api('GET', '/alerts');
+  const r = a.rules;
+  const emailNote = !a.email ? 'No email address yet: add it under “Target price” on any product.' : !a.email_ready ? 'Emails are not set up on this computer (Resend key missing).' : `Emails go to ${esc(a.email)}.`;
+  const row = (w) => {
+    const img = imgUrl(w.image_url);
+    const own = w.sold_out ? null : w.best?.final;
+    const e = w.watch_best;
+    const better = e && (own == null || e.total < own * 0.97);
+    return `<a class="row" href="#/item/${w.id}" style="color:inherit;text-decoration:none">${img ? `<img class="thumb small" src="${esc(img)}" alt="">` : ''}
+      <div class="grow"><div class="name">${esc([w.brand, w.name].filter(Boolean).join(' '))}</div>
+        <div class="mute small">${own != null ? `yours ${money(own)}` : 'sold out where you have it'}${w.target_price != null ? ` · target ${money(w.target_price)}` : ''} · checked ${esc(when(w.watch_checked_at))}</div></div>
+      <div style="text-align:right">${e ? `<div class="price${better ? ' good-text' : ''}">${money(e.total)}</div><div class="mute small">at ${esc(e.shop)}</div>` : `<div class="mute small">${w.watch_checked_at ? 'no other shop found' : 'waiting for the first check'}</div>`}</div></a>`;
+  };
+  view.innerHTML = `<div class="card"><p class="muted">${emailNote}</p></div>
+    <div class="card"><h2 style="margin-top:0">★ Watched in other shops</h2>
+      <p class="muted">Star up to ${r.watch_max} products (“☆ Watch other shops” on a product). Each is compared across all shops every ${r.every_hours / 24} days, and you get an email when another shop's delivered price beats yours or reaches your target.${a.google ? ` Google searches left this month: ${a.searches_left ?? 'unknown'}; checks stop at ${r.reserve} so you keep some for your own clicks.` : ''}</p>
+      ${a.watched.map(row).join('') || '<p class="mute">Nothing starred yet. Open a product and tap “☆ Watch other shops”.</p>'}
+      ${a.watched.length ? '<button id="check-now" type="button" class="primary">Check them now</button><p id="check-msg" class="muted" role="status"></p>' : ''}</div>
+    <div class="card"><h2 style="margin-top:0">Weekly email</h2>
+      <label class="check"><input type="checkbox" id="digest"${a.digest ? ' checked' : ''}> Every ${r.digest_days} days: items ${r.drop_percent} % or more cheaper than a week before, and items newly on sale ${r.sale_percent} % off or more</label>
+      <p class="muted small">${a.digest_sent_at ? `Last run: ${esc(when(a.digest_sent_at))}; the next one a week later.` : 'The first one comes a week after it starts, with what changed in that week.'} Nothing is sent in a week with nothing new.</p>
+      <button id="digest-now" type="button" class="link">Send it now</button><p id="digest-msg" class="muted" role="status"></p></div>`;
+  view.querySelector('#digest').onchange = (e) => api('PUT', '/alerts', { digest: e.target.checked });
+  view.querySelector('#digest-now').onclick = async (e) => {
+    const m = view.querySelector('#digest-msg');
+    e.target.disabled = true;
+    m.textContent = 'Sending…';
+    try {
+      const x = await api('POST', '/alerts/digest');
+      m.textContent = x.sent ? `Sent: ${x.drops} price drops, ${x.sales} new on sale.` : x.reason === 'off' ? 'Not sent: switch it on and make sure an email address is saved.' : 'Nothing new to send right now.';
+    } catch (err) { m.textContent = err.message; }
+    e.target.disabled = false;
+  };
+  const check = view.querySelector('#check-now');
+  if (check) check.onclick = async () => {
+    const m = view.querySelector('#check-msg');
+    check.disabled = true;
+    m.textContent = 'Comparing across shops… about 20 seconds per item.';
+    try {
+      const x = await api('POST', '/alerts/check');
+      m.textContent = x.skipped || (x.checked ? `Checked ${x.checked}; ${x.hits ? `${x.hits} cheaper elsewhere${x.emailed ? ', email sent' : ''}` : 'none cheaper elsewhere'}.` : 'All were checked in the last 12 hours.');
+      setTimeout(alertsView, 1500);
+    } catch (err) { m.textContent = err.message; check.disabled = false; }
   };
 }
 
@@ -719,7 +789,7 @@ async function route() {
   view.onclick = null;
   view.onsubmit = null;
   // The Items grid may use a wider screen; other pages stay narrow and readable.
-  const isList = !['item', 'add', 'import', 'codes', 'matches', 'compare', 'delivery'].includes(page);
+  const isList = !['item', 'add', 'import', 'codes', 'matches', 'compare', 'delivery', 'alerts'].includes(page);
   view.classList.toggle('wide', isList);
   try {
     if (page === 'item') await itemView(id);
@@ -727,6 +797,7 @@ async function route() {
     else if (page === 'import') importView();
     else if (page === 'codes') await codesView();
     else if (page === 'delivery') await deliveryView();
+    else if (page === 'alerts') await alertsView();
     else if (page === 'matches') await matchesView();
     else if (page === 'compare') await compareView(id);
     else await itemsView();

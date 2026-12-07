@@ -5,7 +5,7 @@ import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb, createStore } from './db.js';
 import { rankSources, atOrBelowTarget } from './pricing.js';
-import { extractFromUrl, downloadImage, matchProduct } from './extract.js';
+import { extractFromUrl, downloadImage, matchProduct, parsePrice, shopFromHost } from './extract.js';
 
 const PUBLIC_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..', 'public');
 const MIME = {
@@ -73,6 +73,13 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
       return `/uploads/${name}`;
     } catch { return null; }
   };
+  const dropImage = async (stored) => {
+    if (stored) await unlink(join(uploadDir, stored.replace('/uploads/', ''))).catch(() => {});
+  };
+  // Copying a photo takes a moment, and an earlier import of the same list may still be running
+  // (the extension window was closed and Send clicked again). Check again right before saving,
+  // with nothing in between, so a product is never saved twice.
+  const alreadySaved = (profile, url) => store.hasSourceUrl(profile, url);
 
   const itemView = (item, codes) => {
     const ranked = rankSources(store.sourcesFor(item.id), codes);
@@ -95,6 +102,36 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
         const [kind, id, sub] = parts;
         const method = req.method;
 
+        // Products the extension read from the cards of a wishlist page. Saved as they are, without
+        // opening the product pages, so the shop is not asked for anything (only the photos are copied).
+        if (kind === 'import-cards' && method === 'POST') {
+          const b = await readBody(req);
+          const cards = (Array.isArray(b.cards) ? b.cards : []).slice(0, 50);
+          if (!cards.length) return send(res, 400, { error: 'No products to import' });
+          const text = (v, max = 200) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
+          const results = [];
+          for (const c of cards) {
+            const link = text(c?.url, 500);
+            try {
+              if (!/^https?:\/\//i.test(link || '')) throw new Error('not a product link');
+              const name = text(c.name);
+              if (!name) throw new Error('no product name');
+              if (store.hasSourceUrl(profile, link)) { results.push({ url: link, status: 'already in your list' }); continue; }
+              const priceText = text(c.price_text, 50);
+              const price = priceText && /Kč|CZK/i.test(priceText) ? parsePrice(priceText) : null;
+              const shop = shopFromHost(new URL(link).hostname) || 'Other';
+              const imageUrl = await keepImage(text(c.image_url, 1000));
+              if (alreadySaved(profile, link)) { await dropImage(imageUrl); results.push({ url: link, status: 'already in your list' }); continue; }
+              const itemId = store.createItem(profile, { name, brand: text(c.brand), color: text(c.color), sizes: text(c.size, 100), image_url: imageUrl });
+              store.addSource(itemId, { shop, shop_type: shopType(shop), url: link, price });
+              results.push({ url: link, status: 'added', id: itemId, name, price, photo: Boolean(imageUrl) });
+            } catch (e) {
+              results.push({ url: link, status: 'failed', error: e.message || String(e) });
+            }
+          }
+          return send(res, 200, { results });
+        }
+
         // Many links at once (used by the browser extension). Product pages are public, so the
         // server reads them itself; links already in this profile are skipped.
         if (kind === 'import' && method === 'POST') {
@@ -112,8 +149,9 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
               const r = await extractFromUrl(link, { fetchFn });
               if (!r.name) throw new Error('no product found on the page');
               const shop = r.shop || 'Other';
-              if (store.hasSourceUrl(profile, r.url)) { results.push({ url: link, status: 'already in your list' }); continue; }
-              const itemId = store.createItem(profile, { name: r.name, brand: r.brand, color: r.color, sizes: r.sizes, image_url: await keepImage(r.image_url) });
+              const imageUrl = await keepImage(r.image_url);
+              if (alreadySaved(profile, r.url) || alreadySaved(profile, link)) { await dropImage(imageUrl); results.push({ url: link, status: 'already in your list' }); continue; }
+              const itemId = store.createItem(profile, { name: r.name, brand: r.brand, color: r.color, sizes: r.sizes, image_url: imageUrl });
               store.addSource(itemId, { shop, shop_type: shopType(shop), url: r.url, price: r.price });
               results.push({ url: link, status: 'added', id: itemId, name: r.name, price: r.price });
             } catch (e) {

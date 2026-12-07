@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb, createStore } from '../src/db.js';
 import { createApp } from '../src/server.js';
-import { productLinks } from '../extension/collect.js';
+import { productLinks, productCards } from '../extension/collect.js';
 
 test('productLinks keeps only product pages of the same shop, without duplicates or tracking', () => {
   const hrefs = [
@@ -72,5 +72,58 @@ test('import waits between shop pages, but not for links it already has', async 
   start = Date.now();
   await send(urls);
   assert.ok(Date.now() - start < 60);
+  server.close();
+});
+
+// Cards shaped like the real Zalando wishlist page (product names changed).
+const wishlistCards = JSON.parse(readFileSync(new URL('./fixtures/zalando-wishlist-cards.json', import.meta.url), 'utf8'));
+
+test('productCards reads brand, name, colour, current price, size and photo from wishlist cards', () => {
+  const cards = productCards(wishlistCards, 'https://www.zalando.cz/boards/favorites');
+  assert.deepEqual(cards, [
+    { url: 'https://www.zalando.cz/acme-hebo-jednoduche-tricko-white-ac121d00y-a11.html', brand: 'Acme', name: 'HEBO', color: 'white', price_text: '2 665,00 Kč', size: 'S', image_url: 'https://img01.ztat.net/article/spp-media-p1/aaa/bbb.jpg?imwidth=300', sold_out: true },
+    { url: 'https://www.zalando.cz/acme-top-pearl-ac121e035-b11.html', brand: 'Acme', name: 'TOP MITZI', color: 'pearl', price_text: '3 000,00 Kč', size: '34', image_url: 'https://img01.ztat.net/article/spp-media-p1/ccc/ddd.jpg?imwidth=300', sold_out: false },
+    // No model name: "Pásek - nero" is type and colour. A photo that is not a web address is dropped.
+    { url: 'https://www.zalando.cz/acme-pasek-nero-ac151d01t-k11.html', brand: 'Acme', name: 'Pásek', color: 'nero', price_text: '1 999,00 Kč', size: null, image_url: null, sold_out: false },
+  ]);
+  assert.deepEqual(productCards(wishlistCards, 'https://unknown-shop.example/'), []);
+  assert.deepEqual(productCards(null, 'https://www.zalando.cz/'), []);
+});
+
+test('POST /api/import-cards saves wishlist cards without opening product pages', async () => {
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0]);
+  const asked = [];
+  const { server, send } = await (async () => {
+    const app = http.createServer(createApp(createStore(openDb(':memory:')), { uploadDir: mkdtempSync(join(tmpdir(), 'imp-')), importDelayMs: 0, fetchFn: async (u) => { asked.push(String(u)); return new Response(jpeg, { status: 200 }); } }));
+    await new Promise((r) => app.listen(0, r));
+    const post = (body) => fetch(`http://127.0.0.1:${app.address().port}/api/import-cards`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-profile': 'nasta' }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, json: await r.json() }));
+    return { server: app, send: post };
+  })();
+  const cards = productCards(wishlistCards, 'https://www.zalando.cz/boards/favorites');
+  const first = await send({ cards: [...cards, { url: 'javascript:alert(1)', name: 'x' }, { url: 'https://www.zalando.cz/x-ab1234567-a11.html', name: '' }, { ...cards[0], url: 'https://www.zalando.cz/y-ab1234567-b11.html', price_text: '99 €' }] });
+  assert.equal(first.status, 200);
+  assert.deepEqual(first.json.results.map((r) => r.status), ['added', 'added', 'added', 'failed', 'failed', 'added']);
+  assert.deepEqual(first.json.results.map((r) => r.price), [2665, 3000, 1999, undefined, undefined, null]); // only CZK prices are kept
+  assert.deepEqual(first.json.results.map((r) => r.photo), [true, true, false, undefined, undefined, true]);
+  assert.ok(asked.every((u) => u.startsWith('https://img01.ztat.net/')), 'only photos are fetched, never product pages');
+  const again = await send({ cards });
+  assert.deepEqual(again.json.results.map((r) => r.status), ['already in your list', 'already in your list', 'already in your list']);
+  assert.equal((await send({ cards: [] })).status, 400);
+  server.close();
+});
+
+test('two imports of the same card at the same time save it once', async () => {
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0]);
+  const uploadDir = mkdtempSync(join(tmpdir(), 'imp-'));
+  // A slow photo copy keeps both requests "in flight" at the same time, like a closed popup plus a new click.
+  const fetchFn = async () => { await new Promise((r) => setTimeout(r, 80)); return new Response(jpeg, { status: 200 }); };
+  const store = createStore(openDb(':memory:'));
+  const server = http.createServer(createApp(store, { uploadDir, fetchFn, importDelayMs: 0 }));
+  await new Promise((r) => server.listen(0, r));
+  const post = () => fetch(`http://127.0.0.1:${server.address().port}/api/import-cards`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-profile': 'nasta' }, body: JSON.stringify({ cards: productCards(wishlistCards, 'https://www.zalando.cz/boards/favorites').slice(0, 1) }) }).then((r) => r.json());
+  const [a, b] = await Promise.all([post(), post()]);
+  assert.deepEqual([a.results[0].status, b.results[0].status].sort(), ['added', 'already in your list']);
+  assert.equal(store.listItems('nasta').length, 1);
+  assert.equal(readdirSync(uploadDir).length, 1); // the second photo copy is removed again
   server.close();
 });

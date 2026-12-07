@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb, createStore } from './db.js';
 import { rankSources, atOrBelowTarget } from './pricing.js';
 import { extractFromUrl, downloadImage, matchProduct, parsePrice, shopFromHost, fetchHtml, coloursMatch } from './extract.js';
-import { suggestMatches, pairKey, sameItemScore, searchQuery } from './match.js';
+import { suggestMatches, pairKey, sameItemScore, searchQueries } from './match.js';
 import { SEARCHABLE_SHOPS, searchUrl, parseSearchResults } from './search.js';
 
 const PUBLIC_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..', 'public');
@@ -151,7 +151,7 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
             const items = store.listItems(profile);
             const sources = new Map(items.map((i) => [i.id, store.sourcesFor(i.id)]));
             const byId = new Map(items.map((i) => [i.id, i]));
-            const pairs = suggestMatches(items.map((i) => ({ ...i, shops: sources.get(i.id).map((s) => s.shop) })), store.dismissedPairs(profile));
+            const pairs = suggestMatches(items.map((i) => ({ ...i, shops: sources.get(i.id).map((s) => s.shop), urls: sources.get(i.id).map((s) => s.url) })), store.dismissedPairs(profile));
             return send(res, 200, pairs.slice(0, 100).map((p) => ({ a: itemView(byId.get(p.a), codes), b: itemView(byId.get(p.b), codes), shared: p.shared, score: p.score })));
           }
           if (id === 'merge' && method === 'POST') {
@@ -297,40 +297,61 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
           // the results that may be the same item, same colour first. Nothing is saved: the person picks
           // one, which is then added as a shop like any other.
           if (sub === 'search-other-shops' && method === 'POST') {
-            const query = searchQuery(item);
-            if (!query) return send(res, 400, { error: 'This product has no model name to search for (only words like "belt" or "bag").' });
-            const have = new Set(store.sourcesFor(itemId).map((s) => s.shop));
+            const mySources = store.sourcesFor(itemId);
+            const me = { ...item, urls: mySources.map((s) => s.url) }; // links tell the product type
+            const have = new Set(mySources.map((s) => s.shop));
+            const known = new Set(mySources.map((s) => s.url));
+            const byPrice = (x, y) => (x.price ?? Infinity) - (y.price ?? Infinity);
+            // Products already in the app that look like the same item at another shop (for example
+            // the same belt on the other wishlist). Shown in the list; combining is on "Same item?".
+            const inApp = store.listItems(profile).filter((o) => o.id !== itemId).flatMap((o) => {
+              const src = store.sourcesFor(o.id).filter((s) => !have.has(s.shop));
+              const other = { ...o, urls: src.map((s) => s.url) };
+              if (!src.length || !sameItemScore(me, other)) return [];
+              return src.map((s) => ({ item_id: o.id, shop: s.shop, url: s.url, name: o.name, brand: o.brand, color: o.color, price: s.price, image_url: o.image_url, same_colour: Boolean(item.color && o.color && coloursMatch(item.color, o.color)) }));
+            }).sort(byPrice);
+            const queries = searchQueries(item);
+            if (!queries.length) return send(res, 200, { query: '', shops: [], in_app: inApp, note: 'This product has no model name to search shops for (only words like "belt" or "bag").' });
             const shops = SEARCHABLE_SHOPS.filter((s) => !have.has(s));
-            const known = new Set(store.sourcesFor(itemId).map((s) => s.url));
             const out = [];
             for (const shop of shops) {
-              try {
-                const { html } = await fetchHtml(searchUrl(shop, query), { fetchFn });
-                const sameModel = parseSearchResults(shop, html)
-                  .filter((r) => !known.has(r.url))
-                  .map((r) => ({ ...r, match: sameItemScore(item, r, { ignoreColour: true }), colour_ok: Boolean(sameItemScore(item, r)) }))
-                  .filter((r) => r.match)
-                  .map((r) => ({ ...r, same_colour: Boolean(item.color && r.color && coloursMatch(item.color, r.color)) }))
-                  // The closest matches are kept, then shown cheapest first.
-                  .sort((x, y) => (y.same_colour - x.same_colour) || (y.match.score - x.match.score));
-                const byPrice = (x, y) => (x.price ?? Infinity) - (y.price ?? Infinity);
-                // Possible matches; the same model in a clearly different colour is listed apart.
-                const results = sameModel.filter((r) => r.colour_ok).slice(0, 8).sort(byPrice);
-                const otherColours = sameModel.filter((r) => !r.colour_ok).slice(0, 6).sort(byPrice);
-                out.push({ shop, query, url: searchUrl(shop, query), results, other_colours: otherColours });
-              } catch (e) {
-                const slowDown = e.shopStatus === 429;
-                out.push({ shop, query, url: searchUrl(shop, query), results: [], other_colours: [], error: slowDown ? 'The shop asked the app to slow down. Try again in a few minutes.' : (e.message || 'Could not search') });
+              // The full search first; when it finds nothing of this model, one shorter search.
+              let entry;
+              for (const query of queries) {
+                try {
+                  const { html } = await fetchHtml(searchUrl(shop, query), { fetchFn });
+                  const sameModel = parseSearchResults(shop, html)
+                    .filter((r) => !known.has(r.url))
+                    .map((r) => ({ ...r, match: sameItemScore(me, r, { ignoreColour: true }), colour_ok: Boolean(sameItemScore(me, r)) }))
+                    .filter((r) => r.match)
+                    .map((r) => ({ ...r, same_colour: Boolean(item.color && r.color && coloursMatch(item.color, r.color)) }))
+                    // The closest matches are kept, then shown cheapest first.
+                    .sort((x, y) => (y.same_colour - x.same_colour) || (y.match.score - x.match.score));
+                  // Possible matches; the same model in a clearly different colour is listed apart.
+                  entry = { shop, query, url: searchUrl(shop, query), results: sameModel.filter((r) => r.colour_ok).slice(0, 8).sort(byPrice), other_colours: sameModel.filter((r) => !r.colour_ok).slice(0, 6).sort(byPrice) };
+                  if (sameModel.length) break;
+                } catch (e) {
+                  const slowDown = e.shopStatus === 429;
+                  entry = { shop, query, url: searchUrl(shop, query), results: [], other_colours: [], error: slowDown ? 'The shop asked the app to slow down. Try again in a few minutes.' : (e.message || 'Could not search') };
+                  break;
+                }
               }
+              out.push(entry);
             }
-            return send(res, 200, { query, shops: out });
+            return send(res, 200, { query: queries[0], shops: out, in_app: inApp });
           }
           if (sub === 'sources' && parts[3] === 'from-link' && method === 'POST') {
             const b = await readBody(req);
+            // Any shop works: one the app does not know is named after its web address ("zara.com").
+            const shopName = (link) => { try { const h = new URL(link).hostname; return shopFromHost(h) || h.replace(/^www\d?\./, ''); } catch { return null; } };
             let found;
             try { found = await extractFromUrl(String(b.url || '').trim(), { fetchFn }); }
-            catch (e) { return send(res, e.status || 502, { error: e.message || 'Could not read that page' }); }
-            const shop = b.shop || found.shop;
+            catch (e) {
+              // Many shops do not let the app read their pages. The extension then fills the shop and
+              // link into "Add a shop" so only the price has to be typed.
+              return send(res, e.status || 502, { error: e.message || 'Could not read that page', shop: b.shop || shopName(String(b.url || '').trim()) });
+            }
+            const shop = b.shop || found.shop || shopName(found.url);
             if (!shop) return send(res, 400, { error: 'Could not tell which shop this is. Choose the shop and try again.' });
             const match = matchProduct(item, found);
             store.addSource(itemId, { shop, shop_type: shopType(shop), url: found.url, price: found.price, uncertain: match.uncertain });

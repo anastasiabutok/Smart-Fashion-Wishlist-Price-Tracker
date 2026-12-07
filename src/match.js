@@ -23,6 +23,28 @@ const modelWords = (item) => {
   return new Set(norm(item.name).split(' ').filter((w) => w.length > 1 && !GENERIC.has(w) && !brand.has(w)));
 };
 
+// What kind of product it is, from words in its name, its type or its link (Czech and English; Zalando
+// and Answear links contain the type, for example "...-penezenka-black-..."). A belt is never the same
+// item as a watch or sandals, even when both are a "Miller".
+const TYPE_FAMILIES = {
+  belt: 'pasek opasek belt',
+  bag: 'kabelka kabelky taska tasky bag tote crossbody shopper hobo clutch kosikova batoh backpack',
+  wallet: 'penezenka wallet pouzdro card holder klicenka',
+  watch: 'hodinky watch watches',
+  glasses: 'bryle sunglasses',
+  shoes: 'boty obuv baleriny tenisky sneakers sandaly sandals pantofle slide slides flats loafers mokasiny lodicky pumps kozacky boots',
+  jewellery: 'naramek bracelet nausnice earrings nahrdelnik necklace prsten ring',
+  clothes: 'svetr sweater saty dress sukne skirt bunda jacket kalhoty trousers tricko top kosile shirt halenka kardigan cardigan mikina kabat coat',
+  gloves: 'rukavice gloves',
+  scarf: 'sala satek scarf',
+};
+const typeFamilies = (text) => {
+  const words = new Set(norm(text).split(' '));
+  return new Set(Object.keys(TYPE_FAMILIES).filter((f) => TYPE_FAMILIES[f].split(' ').some((w) => words.has(w))));
+};
+// Name, type and links of a product, whichever it has.
+const typeText = (p) => [p.name, p.type, p.url, ...(p.urls ?? [])].filter(Boolean).join(' ');
+
 // One shared model word out of four or more ("KIRA" vs "KIRA DIAMOND QUILT ... ZIP CARD CASE") is too weak.
 const MIN_SCORE = 0.25;
 
@@ -34,6 +56,9 @@ export const pairKey = (x, y) => (x < y ? `${x}-${y}` : `${y}-${x}`);
 export function sameItemScore(a, b, { ignoreColour = false } = {}) {
   if (!norm(a.brand) || norm(a.brand) !== norm(b.brand)) return null;
   if (!ignoreColour && a.color && b.color && coloursDiffer(a.color, b.color)) return null;
+  // Different kinds of product (belt and watch) are never the same item. Unknown types prove nothing.
+  const ta = typeFamilies(typeText(a)), tb = typeFamilies(typeText(b));
+  if (ta.size && tb.size && ![...ta].some((t) => tb.has(t))) return null;
   const wa = modelWords(a), wb = modelWords(b);
   // Model numbers must agree: a "Brooklyn 39" is not a "Brooklyn 26" (a different size of bag).
   const na = [...wa].filter((w) => /^\d+$/.test(w)), nb = [...wb].filter((w) => /^\d+$/.test(w));
@@ -49,6 +74,16 @@ export function sameItemScore(a, b, { ignoreColour = false } = {}) {
 export function searchQuery(item) {
   const words = [...modelWords(item)];
   return words.length ? `${norm(item.brand)} ${words.join(' ')}` : '';
+}
+
+// Searches to try in order: the full one, then a shorter one with only the first model word, because a
+// shop's search can fail on a long query ("tory burch miller reversible" found nothing on Zalando,
+// "tory burch miller" did).
+export function searchQueries(item) {
+  const words = [...modelWords(item)];
+  if (!words.length) return [];
+  const brand = norm(item.brand);
+  return [...new Set([`${brand} ${words.join(' ')}`, `${brand} ${words[0]}`])];
 }
 
 // items: [{ id, brand, name, color, shops: ['Zalando', ...] }]. dismissed: Set of pairKey.

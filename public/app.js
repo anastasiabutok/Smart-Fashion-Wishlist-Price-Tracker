@@ -47,7 +47,7 @@ async function api(method, path, body) {
   });
   if (res.status === 204) return null;
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Request failed');
+  if (!res.ok) throw Object.assign(new Error(data.error || 'Request failed'), { data });
   return data;
 }
 
@@ -180,7 +180,23 @@ async function itemView(id) {
       else if (r.match.uncertain) alert(`Added, but please check it is the same item (${r.match.reasons.join(', ')}).${note}`);
       else if (note) alert(`Added.${note}`);
       itemView(id);
-    } catch (err) { msg.textContent = `Could not add it (${err.message}). Use "Add a shop" below.`; }
+    } catch (err) {
+      // The shop did not let the app read the page: fill shop and link into "Add a shop", so only the
+      // price is left to type.
+      const shop = err.data?.shop;
+      const form = view.querySelector('#src-form');
+      if (shop && form) {
+        const select = form.elements.shop;
+        if (![...select.options].some((o) => o.value === shop)) select.append(new Option(shop, shop));
+        select.value = shop;
+        form.elements.url.value = url;
+        form.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        form.elements.price.focus();
+        msg.textContent = `${shop} did not let the app read that page (${err.message}). Its link is filled in under "Add a shop": type the price you see there and click "Add shop".`;
+      } else {
+        msg.textContent = `Could not add it (${err.message}). Use "Add a shop" below.`;
+      }
+    }
   };
   view.querySelector('#photo-input').onchange = async (e) => {
     const file = e.target.files[0];
@@ -337,20 +353,25 @@ async function compareInto(box, i, onAdded) {
     r = { shops: [], note: err.message }; // e.g. no model name to search for: still show the saved shops
   }
   const saved = i.sources.filter((s) => s.price != null).map((s) => ({ shop: s.shop, url: s.url, name: i.name, brand: i.brand, color: i.color, price: s.final ?? s.price, image_url: i.image_url, saved: true }));
-  const found = r.shops.flatMap((s) => s.results);
-  const others = r.shops.flatMap((s) => s.other_colours ?? []).sort((x, y) => (x.price ?? Infinity) - (y.price ?? Infinity));
-  const list = [...saved, ...found].sort((x, y) => (x.price ?? Infinity) - (y.price ?? Infinity));
+  // Your other products that look like this item at another shop (for example on the other wishlist).
+  const inApp = (r.in_app ?? []).map((x) => ({ ...x, mine: true }));
+  const inAppUrls = new Set(inApp.map((x) => x.url));
+  const found = r.shops.flatMap((s) => s.results).filter((x) => !inAppUrls.has(x.url));
+  const others = r.shops.flatMap((s) => s.other_colours ?? []).filter((x) => !inAppUrls.has(x.url)).sort((x, y) => (x.price ?? Infinity) - (y.price ?? Infinity));
+  const list = [...saved, ...inApp, ...found].sort((x, y) => (x.price ?? Infinity) - (y.price ?? Infinity));
   const addable = [];
   const row = (x, n) => {
     const img = imgUrl(x.image_url); // the app's own photo copies, or a shop's https photo
-    if (!x.saved) addable.push(x);
+    if (!x.saved && !x.mine) addable.push(x);
+    const action = x.saved ? ''
+      : x.mine ? `<a class="link mute" href="#/matches">same item? combine</a>`
+      : `<button class="link" type="button" data-add="${addable.length - 1}">add to item</button>`;
     return `<div class="row${n === 0 ? ' best' : ''}">
       ${img ? `<img class="thumb small" src="${esc(img)}" alt="" loading="lazy">` : ''}
       <div class="grow"><div class="name">${esc(x.shop)}${n === 0 ? '<span class="badge good">cheapest</span>' : ''}</div>
-        <a href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener" class="mute" style="color:inherit">${esc(x.name)}</a>
-        <div class="mute">${esc(x.color || '')}${x.saved ? '<span class="badge">in your list</span>' : ''}${x.same_colour ? '<span class="badge good">same colour</span>' : ''}</div></div>
-      <div style="text-align:right"><div class="price">${money(x.price)}</div>
-        ${x.saved ? '' : `<button class="link" type="button" data-add="${addable.length - 1}">add to item</button>`}</div></div>`;
+        <a href="${esc(x.mine ? `#/item/${x.item_id}` : safeUrl(x.url))}" ${x.mine ? '' : 'target="_blank" rel="noopener"'} class="mute" style="color:inherit">${esc(x.name)}</a>
+        <div class="mute">${esc(x.color || '')}${x.saved ? '<span class="badge">this product</span>' : ''}${x.mine ? '<span class="badge">in your list</span>' : ''}${x.same_colour ? '<span class="badge good">same colour</span>' : ''}</div></div>
+      <div style="text-align:right"><div class="price">${money(x.price)}</div>${action}</div></div>`;
   };
   const notes = [
     ...r.shops.filter((s) => s.error).map((s) => `${s.shop}: ${s.error}`),

@@ -87,8 +87,31 @@ test('a shop that says "slow down", or a product with no model name, gives a cle
   assert.match(r.shops[0].error, /slow down/);
   const belt = (await call('POST', 'items', { name: 'Pásek', brand: 'Tory Burch', sources: [{ shop: 'Answear', price: 1, url: 'https://answear.cz/p/y' }] })).json;
   const r2 = await call('POST', `items/${belt.id}/search-other-shops`);
-  assert.equal(r2.status, 400);
-  assert.match(r2.json.error, /model name/);
+  assert.equal(r2.status, 200);
+  assert.deepEqual(r2.json.shops, [], 'no search without a model name');
+  assert.match(r2.json.note, /model name/);
+});
+
+test('a belt is never matched to a watch or sandals of the same model line', async (t) => {
+  const watches = '<html><body>'
+    + '<article><a href="https://www.zalando.cz/tory-burch-the-miller-hodinky-gold-coloured-t0751m00a-f11.html">x</a><span>Tory Burch</span><h3>THE MILLER - Hodinky - gold-coloured</h3><span>2 932,00 Kč</span></article>'
+    + '<article><a href="https://www.zalando.cz/tory-burch-miller-jelly-sandaly-black-t0711a00b-q11.html">x</a><span>Tory Burch</span><h3>MILLER JELLY - Sandály - black</h3><span>3 790,00 Kč</span></article>'
+    + '<article><a href="https://www.zalando.cz/tory-burch-miller-reversible-belt-pasek-black-t0751d00c-q11.html">x</a><span>Tory Burch</span><h3>MILLER REVERSIBLE BELT - Pásek - black</h3><span>4 352,00 Kč</span></article>'
+    + '</body></html>';
+  const call = await app(t, async () => new Response(watches, { status: 200 }));
+  const belt = (await call('POST', 'items', { name: 'Oboustranný kožený pásek Tory Burch 1" Miller Reversible', brand: 'Tory Burch', color: 'černá', sources: [{ shop: 'Answear', price: 6299, url: 'https://answear.cz/p/oboustranny-kozeny-pasek-tory-burch-miller-reversible-cerna-1' }] })).json;
+  const r = (await call('POST', `items/${belt.id}/search-other-shops`)).json.shops[0];
+  assert.deepEqual(r.results.map((x) => x.name), ['MILLER REVERSIBLE BELT']);
+  assert.deepEqual(r.other_colours, []);
+});
+
+test('your own products at another shop are listed too', async (t) => {
+  const call = await app(t, async () => new Response('<html></html>', { status: 200 }));
+  const a = (await call('POST', 'items', { name: 'Oboustranný kožený pásek Tory Burch 1" Miller Reversible', brand: 'Tory Burch', color: 'černá', sources: [{ shop: 'Answear', price: 6299, url: 'https://answear.cz/p/oboustranny-kozeny-pasek-miller-reversible-cerna-1' }] })).json;
+  const z = (await call('POST', 'items', { name: 'MILLER REVERSIBLE BELT', brand: 'Tory Burch', color: 'gray heron/black', sources: [{ shop: 'Zalando', price: 4352, url: 'https://www.zalando.cz/tory-burch-miller-reversible-belt-pasek-t0751d00c-q11.html' }] })).json;
+  await call('POST', 'items', { name: 'THE MILLER', brand: 'Tory Burch', color: 'gold-coloured', sources: [{ shop: 'Zalando', price: 2932, url: 'https://www.zalando.cz/tory-burch-the-miller-hodinky-t0751m00a-f11.html' }] });
+  const r = (await call('POST', `items/${a.id}/search-other-shops`)).json;
+  assert.deepEqual(r.in_app.map((x) => [x.item_id, x.shop, x.price]), [[z.id, 'Zalando', 4352]], 'the watch is not the belt');
 });
 
 test('the same model in a clearly different colour is listed apart, not as a match', async (t) => {
@@ -106,4 +129,30 @@ test('results are listed cheapest first, and a different model number is never a
   const prices = r.results.map((x) => x.price);
   assert.deepEqual(prices, [...prices].sort((a, b) => a - b));
   assert.deepEqual(prices, [11550, 11550, 11898]);
+});
+
+test('when the full search finds nothing of the model, one shorter search is tried', async (t) => {
+  const asked = [];
+  const empty = '<html><body><article><a href="https://www.zalando.cz/lacoste-cap-la122a00x-q11.html">x</a><span>LACOSTE</span><h3>Čepice - noir</h3><span>998,00 Kč</span></article></body></html>';
+  const call = await app(t, async (u) => {
+    asked.push(decodeURIComponent(String(u)));
+    return new Response(String(u).includes('reversible') ? empty : zalandoPage, { status: 200 });
+  });
+  const item = (await call('POST', 'items', { name: 'Kožená kabelka Coach Brooklyn Reversible 39', brand: 'Coach', sources: [{ shop: 'Answear', price: 1, url: 'https://answear.cz/p/r' }] })).json;
+  const r = (await call('POST', `items/${item.id}/search-other-shops`)).json.shops[0];
+  assert.deepEqual(asked.map((u) => u.split('q=')[1]), ['coach brooklyn reversible 39', 'coach brooklyn']);
+  assert.equal(r.query, 'coach brooklyn');
+  assert.ok(r.results.length > 0);
+});
+
+test('a pasted link from any shop is added under its web address; a blocked page names the shop for typing the price', async (t) => {
+  const page = '<script type="application/ld+json">{"@type":"Product","name":"Brooklyn 39","brand":{"name":"Coach"},"offers":{"price":"9500","priceCurrency":"CZK"}}</script>';
+  const call = await app(t, async (u) => (String(u).includes('blocked') ? new Response('', { status: 403 }) : new Response(page, { status: 200 })));
+  const item = (await call('POST', 'items', { name: 'BROOKLYN 39', brand: 'Coach', sources: [{ shop: 'Zalando', price: 11898, url: 'https://www.zalando.cz/b' }] })).json;
+  const ok = await call('POST', `items/${item.id}/sources/from-link`, { url: 'https://8.8.8.8/p/brooklyn-39' });
+  assert.equal(ok.status, 201);
+  assert.deepEqual(ok.json.item.sources.map((s) => [s.shop, s.price]), [['8.8.8.8', 9500], ['Zalando', 11898]]);
+  const blocked = await call('POST', `items/${item.id}/sources/from-link`, { url: 'https://8.8.4.4/blocked' });
+  assert.equal(blocked.status, 502);
+  assert.equal(blocked.json.shop, '8.8.4.4');
 });

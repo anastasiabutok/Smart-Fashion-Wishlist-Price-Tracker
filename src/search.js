@@ -39,7 +39,7 @@ function zalandoResults(html) {
     const t = lines.findIndex((l) => l.includes(' - '));
     if (!href || t < 1) return null;
     const parts = lines[t].split(' - ').map((p) => p.trim()).filter(Boolean);
-    return { shop: 'Zalando', url: href, brand: lines[t - 1], name: parts[0], color: parts.length >= 2 ? parts.at(-1) : null, price: price(lines.slice(t + 1)), image_url: photo(card) };
+    return { shop: 'Zalando', url: href, brand: lines[t - 1], name: parts[0], type: parts.length >= 3 ? parts[1] : null, color: parts.length >= 2 ? parts.at(-1) : null, price: price(lines.slice(t + 1)), image_url: photo(card) };
   }).filter(Boolean);
 }
 

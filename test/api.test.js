@@ -149,8 +149,10 @@ test('add same item from another shop by link: price read, uncertain flag when n
   page = other;
   const b = await call('POST', `/api/items/${item.json.id}/sources/from-link`, 'nasta', { url: 'https://8.8.8.8/p2', shop: 'Other' });
   assert.equal(b.json.match.uncertain, true);
-  const noShop = await call('POST', `/api/items/${item.json.id}/sources/from-link`, 'nasta', { url: 'https://8.8.8.8/p3' });
-  assert.equal(noShop.status, 400);
+  // A shop the app does not know is added under its web address.
+  const unknownShop = await call('POST', `/api/items/${item.json.id}/sources/from-link`, 'nasta', { url: 'https://8.8.8.8/p3' });
+  assert.equal(unknownShop.status, 201);
+  assert.ok(unknownShop.json.item.sources.some((s) => s.shop === '8.8.8.8'));
   const foreign = await call('POST', `/api/items/${item.json.id}/sources/from-link`, 'other', { url: 'https://8.8.8.8/p1', shop: 'Answear' });
   assert.equal(foreign.status, 404);
   server.close();

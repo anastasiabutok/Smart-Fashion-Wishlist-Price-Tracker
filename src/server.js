@@ -74,7 +74,8 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
     } catch { return null; }
   };
   const dropImage = async (stored) => {
-    if (stored) await unlink(join(uploadDir, stored.replace('/uploads/', ''))).catch(() => {});
+    const name = String(stored ?? '').replace(/^\/uploads\//, '');
+    if (UPLOAD_NAME.test(name)) await unlink(join(uploadDir, name)).catch(() => {}); // only the app's own photo files
   };
   // Copying a photo takes a moment, and an earlier import of the same list may still be running
   // (the extension window was closed and Send clicked again). Check again right before saving,
@@ -116,20 +117,64 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
               if (!/^https?:\/\//i.test(link || '')) throw new Error('not a product link');
               const name = text(c.name);
               if (!name) throw new Error('no product name');
-              if (store.hasSourceUrl(profile, link)) { results.push({ url: link, status: 'already in your list' }); continue; }
               const priceText = text(c.price_text, 50);
               const price = priceText && /Kč|CZK/i.test(priceText) ? parsePrice(priceText) : null;
+              // Already in the app: record today's price (this builds the price history) and remember
+              // that it is on the wishlist. Nothing else about the product is changed.
+              const existing = store.sourceByUrl(profile, link);
+              if (existing) {
+                store.markFromWishlist(existing.id);
+                const changed = price != null && store.updatePrice(existing.id, price);
+                results.push({ url: link, status: changed ? 'price changed' : 'already in your list', old_price: existing.price, price });
+                continue;
+              }
               const shop = shopFromHost(new URL(link).hostname) || 'Other';
               const imageUrl = await keepImage(text(c.image_url, 1000));
               if (alreadySaved(profile, link)) { await dropImage(imageUrl); results.push({ url: link, status: 'already in your list' }); continue; }
               const itemId = store.createItem(profile, { name, brand: text(c.brand), color: text(c.color), sizes: text(c.size, 100), image_url: imageUrl });
-              store.addSource(itemId, { shop, shop_type: shopType(shop), url: link, price });
+              store.addSource(itemId, { shop, shop_type: shopType(shop), url: link, price, origin: 'wishlist' });
               results.push({ url: link, status: 'added', id: itemId, name, price, photo: Boolean(imageUrl) });
             } catch (e) {
               results.push({ url: link, status: 'failed', error: e.message || String(e) });
             }
           }
           return send(res, 200, { results });
+        }
+
+        // Which products of this shop are in the app but no longer on the wishlist page the extension
+        // just read. Nothing is removed here: the extension shows the list and asks first.
+        // Only entries that came from the wishlist count (or, from before that was recorded, products
+        // with this shop as their only shop). Wishlist products the shop shows as unavailable, with
+        // only a title and no link, are matched by name and colour and kept.
+        if (kind === 'wishlist-check' && method === 'POST') {
+          const b = await readBody(req);
+          let shop;
+          try { shop = shopFromHost(new URL(String(b.page_url)).hostname); } catch { shop = null; }
+          if (!shop) return send(res, 400, { error: 'Not a supported shop page' });
+          const onWishlist = new Set((Array.isArray(b.urls) ? b.urls : []).map(String));
+          if (!onWishlist.size) return send(res, 400, { error: 'No wishlist products given' });
+          const key = (name, color) => `${String(name ?? '').trim().toLowerCase()}|${String(color ?? '').trim().toLowerCase()}`;
+          const unavailable = new Set((Array.isArray(b.unavailable) ? b.unavailable : []).map((u) => key(u?.name, u?.color)));
+          const missing = store.shopEntries(profile, shop)
+            .filter((e) => !onWishlist.has(e.url))
+            .filter((e) => e.origin === 'wishlist' || (e.origin == null && e.shops === 1))
+            .filter((e) => !unavailable.has(key(e.name, e.color)))
+            .map(({ source_id, item_id, brand, name, color, price, url }) => ({ source_id, item_id, brand, name, color, price, url }));
+          return send(res, 200, { shop, missing });
+        }
+
+        // Removes the shop entries the person confirmed in the extension (see wishlist-check).
+        if (kind === 'wishlist-remove' && method === 'POST') {
+          const b = await readBody(req);
+          const ids = [...new Set((Array.isArray(b.source_ids) ? b.source_ids : []).map(Number).filter(Number.isInteger))];
+          let removed = 0;
+          for (const id of ids) {
+            const r = store.removeShopEntry(profile, id);
+            if (!r) continue; // not this profile's
+            removed += 1;
+            if (r.itemDeleted) await dropImage(r.image_url);
+          }
+          return send(res, 200, { removed });
         }
 
         // Many links at once (used by the browser extension). Product pages are public, so the

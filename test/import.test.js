@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb, createStore } from '../src/db.js';
 import { createApp } from '../src/server.js';
-import { productLinks, productCards } from '../extension/collect.js';
+import { productLinks, productCards, unavailableCards } from '../extension/collect.js';
 
 test('productLinks keeps only product pages of the same shop, without duplicates or tracking', () => {
   const hrefs = [
@@ -143,4 +143,72 @@ test('products you only viewed are never imported: a card needs a "remove from w
   assert.deepEqual(productCards([viewed], 'https://answear.cz/oblibene'), []);
   assert.deepEqual(productCards([{ ...viewed, onWishlist: false }], 'https://answear.cz/oblibene'), []);
   assert.equal(productCards([{ ...viewed, onWishlist: true }], 'https://answear.cz/oblibene').length, 1);
+});
+
+// A running app for the wishlist tests, with photos that copy instantly.
+async function wishlistApp() {
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0]);
+  const uploadDir = mkdtempSync(join(tmpdir(), 'imp-'));
+  const server = http.createServer(createApp(createStore(openDb(':memory:')), { uploadDir, importDelayMs: 0, fetchFn: async () => new Response(jpeg, { status: 200 }) }));
+  await new Promise((r) => server.listen(0, r));
+  const call = (method, path, body, profile = 'nasta') => fetch(`http://127.0.0.1:${server.address().port}/api/${path}`, { method, headers: { 'content-type': 'application/json', 'x-profile': profile }, body: body ? JSON.stringify(body) : undefined }).then(async (r) => ({ status: r.status, json: r.status === 204 ? null : await r.json() }));
+  return { server, call, uploadDir };
+}
+const zalandoPage = 'https://www.zalando.cz/boards/favorites';
+const zip = { url: 'https://www.zalando.cz/acme-zip-trousers-ac121a00z-q11.html', brand: 'Acme', name: 'ZIP TROUSERS', color: 'black', price_text: '999,00 Kč', image_url: 'https://img01.ztat.net/zip.jpg' };
+
+test('sending the wishlist again records new prices for products already in the app', async () => {
+  const { server, call } = await wishlistApp();
+  const [card] = productCards(wishlistCards, zalandoPage);
+  const first = await call('POST', 'import-cards', { cards: [card] });
+  const id = first.json.results[0].id;
+  const cheaper = await call('POST', 'import-cards', { cards: [{ ...card, price_text: '2 500,00 Kč' }] });
+  assert.deepEqual(cheaper.json.results.map((r) => [r.status, r.old_price, r.price]), [['price changed', 2665, 2500]]);
+  const same = await call('POST', 'import-cards', { cards: [{ ...card, price_text: '2 500,00 Kč' }] });
+  assert.equal(same.json.results[0].status, 'already in your list');
+  const item = await call('GET', `items/${id}`);
+  assert.equal(item.json.sources[0].price, 2500);
+  assert.deepEqual(item.json.history.map((h) => h.price), [2665, 2500]); // the same price twice in a day is not repeated
+  server.close();
+});
+
+test('products no longer on the wishlist are listed, and removed only when asked', async () => {
+  const { server, call, uploadDir } = await wishlistApp();
+  const [a, b, c] = productCards(wishlistCards, zalandoPage);
+  const imported = await call('POST', 'import-cards', { cards: [a, b, c, zip] });
+  const ids = Object.fromEntries(imported.json.results.map((r) => [r.url, r.id]));
+  // Added by hand with Zalando as its only shop: offered too, because it may be an old wishlist product.
+  const byHand = await call('POST', 'items', { name: 'OLD COAT', brand: 'Acme', sources: [{ shop: 'Zalando', price: 100, url: 'https://www.zalando.cz/acme-old-coat-ac121a00o-q11.html' }] });
+  // A Zalando price added for comparison to a product from another shop: never offered.
+  const compared = await call('POST', 'items', { name: 'Bag', brand: 'Acme', sources: [{ shop: 'Answear', price: 500, url: 'https://answear.cz/p/acme-bag-1' }] });
+  await call('POST', `items/${compared.json.id}/sources`, { shop: 'Zalando', price: 450, url: 'https://www.zalando.cz/acme-bag-ac121a00b-q11.html' });
+
+  // b is gone from the wishlist; ZIP TROUSERS is still there but unavailable, with only its title.
+  const check = await call('POST', 'wishlist-check', { page_url: zalandoPage, urls: [a.url, c.url], unavailable: [{ name: 'zip trousers', color: 'Black' }] });
+  assert.equal(check.json.shop, 'Zalando');
+  assert.deepEqual(check.json.missing.map((m) => m.name).sort(), ['OLD COAT', 'TOP MITZI']);
+  assert.equal((await call('GET', 'items')).json.length, 6, 'checking removes nothing');
+
+  const sourceIds = check.json.missing.map((m) => m.source_id);
+  assert.equal((await call('POST', 'wishlist-remove', { source_ids: sourceIds }, 'mom')).json.removed, 0, 'another profile cannot remove them');
+  const photosBefore = readdirSync(uploadDir).length;
+  assert.equal((await call('POST', 'wishlist-remove', { source_ids: sourceIds })).json.removed, 2);
+  const left = (await call('GET', 'items')).json.map((i) => i.name).sort();
+  assert.deepEqual(left, ['Bag', 'HEBO', 'Pásek', 'ZIP TROUSERS']);
+  assert.equal(readdirSync(uploadDir).length, photosBefore - 1); // TOP MITZI's photo; OLD COAT had none
+  assert.ok(ids[b.url] && !left.includes('TOP MITZI'));
+
+  assert.equal((await call('POST', 'wishlist-check', { page_url: 'https://example.com/', urls: [a.url] })).status, 400);
+  assert.equal((await call('POST', 'wishlist-check', { page_url: zalandoPage, urls: [] })).status, 400);
+  server.close();
+});
+
+test('unavailableCards reads the title of wishlist products that have no link', () => {
+  const raw = [
+    { href: '', headings: ['ZIP TROUSERS - Kalhoty - black'], lines: ['Není k dispozici', 'ZIP TROUSERS - Kalhoty - black'], onWishlist: true },
+    { href: '', headings: ['Vysoká obuv - black'], lines: [], onWishlist: true },
+    { href: '', headings: ['VIEWED - Top - red'], lines: [], onWishlist: false },
+    ...wishlistCards,
+  ];
+  assert.deepEqual(unavailableCards(raw, zalandoPage), [{ name: 'ZIP TROUSERS', color: 'black' }, { name: 'Vysoká obuv', color: 'black' }]);
 });

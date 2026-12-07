@@ -45,6 +45,10 @@ export function openDb(path = 'data.sqlite') {
       note TEXT
     );
   `);
+  // origin = 'wishlist' when the shop entry came from that shop's wishlist (the browser extension).
+  // Only those can be removed when they disappear from the wishlist; shops added by hand never are.
+  const sourceColumns = db.prepare('PRAGMA table_info(sources)').all().map((c) => c.name);
+  if (!sourceColumns.includes('origin')) db.exec('ALTER TABLE sources ADD COLUMN origin TEXT');
   return db;
 }
 
@@ -87,8 +91,8 @@ export function createStore(db) {
       return q('SELECT * FROM sources WHERE item_id = ?').all(itemId);
     },
     addSource(itemId, s) {
-      const r = q('INSERT INTO sources (item_id, shop, shop_type, url, price, currency, price_date, uncertain) VALUES (?,?,?,?,?,?,?,?)')
-        .run(itemId, s.shop, s.shop_type ?? 'public', s.url ?? null, s.price ?? null, s.currency ?? 'CZK', s.price != null ? today() : null, s.uncertain ? 1 : 0);
+      const r = q('INSERT INTO sources (item_id, shop, shop_type, url, price, currency, price_date, uncertain, origin) VALUES (?,?,?,?,?,?,?,?,?)')
+        .run(itemId, s.shop, s.shop_type ?? 'public', s.url ?? null, s.price ?? null, s.currency ?? 'CZK', s.price != null ? today() : null, s.uncertain ? 1 : 0, s.origin ?? null);
       const id = Number(r.lastInsertRowid);
       if (s.price != null) q('INSERT INTO price_history (source_id, price, date) VALUES (?,?,?)').run(id, s.price, today());
       return id;
@@ -99,6 +103,39 @@ export function createStore(db) {
     },
     deleteSource(id) {
       q('DELETE FROM sources WHERE id = ?').run(id);
+    },
+    sourceByUrl(profile, url) {
+      return q('SELECT s.* FROM sources s JOIN items i ON i.id = s.item_id WHERE i.profile = ? AND s.url = ?').get(profile, url);
+    },
+    markFromWishlist(sourceId) {
+      q("UPDATE sources SET origin = 'wishlist' WHERE id = ?").run(sourceId);
+    },
+    // Records the price seen today. Returns true when it differs from the last known price.
+    // The same price on a new day is recorded too, so the trend shows it stayed the same.
+    updatePrice(sourceId, price) {
+      const s = q('SELECT price, price_date FROM sources WHERE id = ?').get(sourceId);
+      if (!s || (s.price === price && s.price_date === today())) return false;
+      this.setPrice(sourceId, price);
+      return s.price !== price;
+    },
+    // Every entry of one shop in this profile, with its product and how many shops the product has.
+    shopEntries(profile, shop) {
+      return q(
+        `SELECT s.id AS source_id, s.url, s.origin, s.price, i.id AS item_id, i.brand, i.name, i.color, i.image_url,
+                (SELECT COUNT(*) FROM sources s2 WHERE s2.item_id = s.item_id) AS shops
+         FROM sources s JOIN items i ON i.id = s.item_id WHERE i.profile = ? AND s.shop = ?`
+      ).all(profile, shop);
+    },
+    // Removes one shop entry; the product goes too when it has no shop left. Returns its photo if deleted.
+    removeShopEntry(profile, sourceId) {
+      const s = q('SELECT s.item_id, i.image_url FROM sources s JOIN items i ON i.id = s.item_id WHERE s.id = ? AND i.profile = ?').get(sourceId, profile);
+      if (!s) return null;
+      q('DELETE FROM sources WHERE id = ?').run(sourceId);
+      if (q('SELECT COUNT(*) AS n FROM sources WHERE item_id = ?').get(s.item_id).n === 0) {
+        q('DELETE FROM items WHERE id = ? AND profile = ?').run(s.item_id, profile);
+        return { itemDeleted: true, image_url: s.image_url };
+      }
+      return { itemDeleted: false, image_url: null };
     },
     historyFor(itemId) {
       return q(

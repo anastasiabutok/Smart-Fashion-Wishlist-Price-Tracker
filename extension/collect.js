@@ -98,3 +98,17 @@ export function productCards(rawCards, pageUrl) {
   }
   return out;
 }
+
+// Wishlist products the shop shows as unavailable: Zalando gives them only a title
+// ("ZIP TROUSERS - Kalhoty - black") and no link. They are still on the wishlist, so the app must
+// not offer to remove them; they are recognised by name and colour.
+export function unavailableCards(rawCards, pageUrl) {
+  const out = [];
+  for (const raw of Array.isArray(rawCards) ? rawCards : []) {
+    if (raw?.onWishlist !== true || productLinks([raw.href ?? ''], pageUrl).length) continue;
+    const title = clean((raw.headings ?? []).at(-1));
+    const parts = title.split(' - ').map(clean).filter(Boolean);
+    if (parts.length) out.push({ name: parts[0], color: parts.length >= 2 ? parts[parts.length - 1] : null });
+  }
+  return out;
+}

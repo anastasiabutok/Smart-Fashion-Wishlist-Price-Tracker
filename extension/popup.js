@@ -1,4 +1,4 @@
-import { productLinks, productCards, CARD_SELECTOR, REMOVE_SELECTOR } from './collect.js';
+import { productLinks, productCards, unavailableCards, CARD_SELECTOR, REMOVE_SELECTOR } from './collect.js';
 const $ = (id) => document.getElementById(id);
 const saved = await chrome.storage.local.get(['app', 'profile']);
 $('app').value = saved.app || 'http://localhost:3000';
@@ -50,6 +50,43 @@ $('go').onclick = async () => {
   }
   const other = productLinks(page.hrefs, tab.url).filter((u) => !cards.some((c) => c.url === u)).length;
   const noLink = page.cards.filter((c) => c.onWishlist && !productLinks([c.href], tab.url).length).length;
+
+  const api = async (path, body) => {
+    const res = await fetch(`${app}/api/${path}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-profile': profile }, body: JSON.stringify(body) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Request failed');
+    return data;
+  };
+  // Lists the products that are in the app but no longer on this wishlist, and removes them only
+  // when the person clicks Remove.
+  const offerRemoval = async (wishlist, unavailable) => {
+    const { missing } = await api('wishlist-check', { page_url: tab.url, urls: wishlist.map((c) => c.url), unavailable });
+    if (!missing.length) { out.textContent += '\nNothing to remove: everything from this wishlist in the app is still on it.'; return; }
+    $('gone-title').textContent = `${missing.length} products in the app are no longer on this wishlist:`;
+    $('gone-list').replaceChildren(...missing.map((m) => {
+      const li = document.createElement('li');
+      li.textContent = [m.brand, m.name, m.color].filter(Boolean).join(' · ') + (m.price != null ? ` (${m.price} Kč)` : '');
+      return li;
+    }));
+    const tooMany = missing.length > Math.max(10, wishlist.length * 0.25);
+    $('gone-warn').hidden = !tooMany;
+    $('gone-warn').textContent = tooMany ? 'That is a lot. If the wishlist did not load completely, click Keep, scroll to the bottom of the wishlist and send again.' : '';
+    $('gone-remove').textContent = `Remove ${missing.length} from the app`;
+    $('gone-remove').disabled = false;
+    $('gone').hidden = false;
+    $('gone-remove').onclick = async () => {
+      $('gone-remove').disabled = true;
+      try {
+        const { removed } = await api('wishlist-remove', { source_ids: missing.map((m) => m.source_id) });
+        out.textContent += `\nRemoved ${removed} products that are no longer on your wishlist.`;
+      } catch (e) {
+        out.textContent += `\nCould not remove them (${e.message}).`;
+      }
+      $('gone').hidden = true;
+    };
+    $('gone-keep').onclick = () => { $('gone').hidden = true; out.textContent += '\nKept them in the app.'; };
+  };
+  $('gone').hidden = true;
   try {
     const all = [];
     for (let i = 0; i < cards.length; i += 25) {
@@ -65,7 +102,10 @@ $('go').onclick = async () => {
     const noPhoto = added.filter((r) => r.photo === false).length;
     const soldOut = cards.filter((c) => c.sold_out).length;
     const firstError = all.find((r) => r.status === 'failed')?.error;
-    out.textContent = `Found ${cards.length} products on your wishlist.\nNew in your app: ${n('added')}.\nAlready in your app, skipped: ${n('already in your list')}.`
+    const changed = all.filter((r) => r.status === 'price changed');
+    const cheaper = changed.filter((r) => r.price < r.old_price).length;
+    out.textContent = `Found ${cards.length} products on your wishlist.\nNew in your app: ${n('added')}.\nAlready in your app: ${n('already in your list') + changed.length}`
+      + (changed.length ? `, of which ${changed.length} changed price (${cheaper} cheaper, ${changed.length - cheaper} more expensive).` : ', prices unchanged.')
       + (n('failed') ? `\nCould not be added: ${n('failed')}.` : '')
       + (noLink ? `\nNot imported: ${noLink} wishlist products the shop shows as unavailable, without a product page.` : '')
       + (other ? `\nNot imported: ${other} other products on the page that are not on your wishlist (for example "Recently viewed").` : '')
@@ -73,6 +113,8 @@ $('go').onclick = async () => {
       + (noPhoto ? `\n${noPhoto} added without a photo.` : '')
       + (soldOut ? `\n${soldOut} of them are sold out or no longer available in the shop.` : '')
       + (firstError ? `\nFirst failure: ${firstError}.` : '');
+    // Only when the whole wishlist went through: products in the app that are no longer on it.
+    if (!n('failed')) await offerRemoval(cards, unavailableCards(page.cards, tab.url));
   } catch (e) {
     out.textContent = `Could not reach the app (${e.message}). Is it running?`;
   }

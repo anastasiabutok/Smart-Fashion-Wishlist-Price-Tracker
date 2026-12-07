@@ -1,7 +1,23 @@
 <!doctype html><meta charset="utf-8">
-<style>body{font:14px system-ui;width:300px;padding:12px}input,button{width:100%;box-sizing:border-box;margin:4px 0 10px;padding:8px}button{background:#222;color:#fff;border:0;border-radius:6px}#out{white-space:pre-wrap;font-size:13px}</style>
+<style>
+body{font:14px system-ui;width:320px;padding:12px}
+input,button{width:100%;box-sizing:border-box;margin:4px 0 10px;padding:8px}
+button{background:#222;color:#fff;border:0;border-radius:6px}
+button.secondary{background:#fff;color:#222;border:1px solid #999}
+#out{white-space:pre-wrap;font-size:13px}
+#gone{margin-top:12px;border-top:1px solid #ddd;padding-top:10px}
+#gone ul{max-height:180px;overflow:auto;margin:6px 0 10px;padding-left:18px;font-size:13px}
+#gone .warn{color:#a40000;font-size:13px}
+</style>
 <label>App address</label><input id="app" placeholder="http://localhost:3000">
 <label>Profile name</label><input id="profile" placeholder="nasta">
 <button id="go">Send products on this page</button>
 <div id="out"></div>
+<div id="gone" hidden>
+  <div id="gone-title"></div>
+  <ul id="gone-list"></ul>
+  <div id="gone-warn" class="warn" hidden></div>
+  <button id="gone-remove">Remove them from the app</button>
+  <button id="gone-keep" class="secondary">Keep them</button>
+</div>
 <script type="module" src="popup.js"></script>

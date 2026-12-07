@@ -1,0 +1,14 @@
+{
+  "search_metadata": { "status": "Success" },
+  "shopping_results": [
+    { "position": 1, "title": "Coach Brooklyn Shoulder Bag 39 - Brown", "product_link": "https://www.google.com/shopping/product/1", "link": "https://www.farfetch.com/cz/shopping/women/coach-brooklyn-39-item-1.aspx", "source": "FARFETCH", "price": "9 800 Kč", "extracted_price": 9800, "thumbnail": "https://encrypted-tbn0.gstatic.com/shopping?q=1" },
+    { "position": 2, "title": "Coach Brooklyn 39 Shoulder Bag in Black", "product_link": "https://www.google.com/shopping/product/2", "source": "Mytheresa", "price": "10 450 Kč", "extracted_price": 10450, "thumbnail": "https://encrypted-tbn0.gstatic.com/shopping?q=2" },
+    { "position": 3, "title": "Coach Brooklyn Shoulder Bag 28 - Brown", "product_link": "https://www.google.com/shopping/product/3", "source": "Zalando.cz", "price": "8 990 Kč", "extracted_price": 8990 },
+    { "position": 4, "title": "Kožená kabelka Coach Brooklyn Shoulder Bag 39 hnědá", "product_link": "https://www.google.com/shopping/product/4", "source": "ANSWEAR.cz", "price": "10 399 Kč", "extracted_price": 10399 },
+    { "position": 5, "title": "Coach Brooklyn 39 Hodinky", "product_link": "https://www.google.com/shopping/product/5", "source": "Hodinky365", "price": "4 990 Kč", "extracted_price": 4990 },
+    { "position": 6, "title": "Brooklyn 39 Shoulder Bag", "product_link": "https://www.google.com/shopping/product/6", "source": "Some Shop", "price": "2 990 Kč", "extracted_price": 2990 },
+    { "position": 7, "title": "Coach Brooklyn Shoulder Bag 39 - Brown", "product_link": "https://www.google.com/shopping/product/7", "source": "FARFETCH", "price": "9 800 Kč", "extracted_price": 9800 },
+    { "position": 8, "title": "Coach Brooklyn Shoulder Bag 39", "product_link": "https://www.google.com/shopping/product/8", "source": "Vitkac", "price": "€389.00", "extracted_price": 389 },
+    { "position": 9, "title": "Coach Brooklyn 39", "source": "No Link Shop", "price": "5 000 Kč", "extracted_price": 5000 }
+  ]
+}

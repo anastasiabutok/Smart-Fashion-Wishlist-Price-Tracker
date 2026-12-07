@@ -384,13 +384,14 @@ async function compareInto(box, i, onAdded) {
       ${img ? `<img class="thumb small" src="${esc(img)}" alt="" loading="lazy">` : ''}
       <div class="grow"><div class="name">${esc(x.shop)}${n === 0 ? '<span class="badge good">cheapest</span>' : ''}</div>
         <a href="${esc(x.mine ? `#/item/${x.item_id}` : safeUrl(x.url))}" ${x.mine ? '' : 'target="_blank" rel="noopener"'} class="mute" style="color:inherit">${esc(x.name)}</a>
-        <div class="mute">${esc(x.color || '')}${x.saved ? '<span class="badge">this product</span>' : ''}${x.mine ? '<span class="badge">in your list</span>' : ''}${x.same_colour ? '<span class="badge good">same colour</span>' : ''}</div></div>
-      <div style="text-align:right"><div class="price">${money(x.price)}</div>${action}</div></div>`;
+        <div class="mute">${esc(x.color || '')}${x.saved ? '<span class="badge">this product</span>' : ''}${x.mine ? '<span class="badge">in your list</span>' : ''}${x.same_colour ? '<span class="badge good">same colour</span>' : ''}${x.via ? ` <span>via ${esc(x.via)}</span>` : ''}</div></div>
+      <div style="text-align:right"><div class="price">${money(x.price)}</div>${x.foreign_price != null ? `<div class="mute">from ${money(x.foreign_price, x.foreign_currency)}</div>` : ''}${action}</div></div>`;
   };
   const notes = [
     ...r.shops.filter((s) => s.error).map((s) => `${s.shop}: ${s.error}`),
     ...r.shops.filter((s) => !s.error && !s.results.length).map((s) => `${s.shop}: no match in this colour for “${s.query}”.`),
     ...(r.note ? [r.note] : []),
+    ...(r.google_shopping === false ? ['More shops (Farfetch, Mytheresa and others via Google Shopping) appear here once a SerpApi key is added to the app.'] : []),
   ];
   box.innerHTML = `<h2>Prices, cheapest first</h2>${list.map(row).join('') || '<p class="muted">No prices found.</p>'}`
     + (others.length ? `<h2>Same model, other colours</h2>${others.map((x) => row(x, -1)).join('')}` : '')

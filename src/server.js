@@ -8,6 +8,7 @@ import { rankSources, atOrBelowTarget } from './pricing.js';
 import { extractFromUrl, downloadImage, matchProduct, parsePrice, shopFromHost, fetchHtml, coloursMatch } from './extract.js';
 import { suggestMatches, pairKey, sameItemScore, searchQueries } from './match.js';
 import { SEARCHABLE_SHOPS, searchUrl, parseSearchResults } from './search.js';
+import { GOOGLE_SHOPPING, hasShoppingKey, searchGoogleShopping, shoppingPageUrl } from './shopping.js';
 
 const PUBLIC_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..', 'public');
 const MIME = {
@@ -40,7 +41,7 @@ export const shopType = (shop) => (GATED.has(String(shop).toLowerCase()) ? 'gate
 // Shops refuse requests that come too fast (Zalando after about 10 quick page reads).
 const IMPORT_DELAY_MS = 3000;
 
-export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'uploads', fetchFn, importDelayMs = IMPORT_DELAY_MS } = {}) {
+export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'uploads', fetchFn, importDelayMs = IMPORT_DELAY_MS, ratesFn } = {}) {
   const readRaw = async (req) => {
     const chunks = [];
     let size = 0;
@@ -340,7 +341,35 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
               }
               out.push(entry);
             }
-            return send(res, 200, { query: queries[0], shops: out, in_app: inApp });
+            // Many more shops at once from Google Shopping (when a SerpApi key is set). A result counts
+            // only with the product's brand in its title, and passes the same model, type and colour checks.
+            if (hasShoppingKey()) {
+              const plain = (s) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+              const searched = new Set(out.filter((e) => e.results.length).map((e) => e.shop));
+              let entry = { shop: GOOGLE_SHOPPING, query: queries[0], url: shoppingPageUrl(queries[0]), results: [], other_colours: [] };
+              for (const query of queries) {
+                try {
+                  const found = (await searchGoogleShopping(query, { fetchFn, ratesFn }))
+                    .filter((r) => !have.has(r.shop) && !searched.has(r.shop) && !known.has(r.url))
+                    .map((r) => ({ ...r, scoreAs: { ...r, brand: plain(r.name).includes(plain(item.brand)) ? item.brand : null, color: r.name } }));
+                  const ranked = found
+                    .map((r) => ({ ...r, match: sameItemScore(me, r.scoreAs, { ignoreColour: true }), colour_ok: Boolean(sameItemScore(me, r.scoreAs)), same_colour: Boolean(item.color && coloursMatch(item.color, r.scoreAs.color)) }))
+                    .filter((r) => r.match)
+                    .sort((x, y) => (y.same_colour - x.same_colour) || (y.match.score - x.match.score))
+                    .map(({ scoreAs, ...r }) => r);
+                  // One line per shop and price: Google often lists the same offer twice.
+                  const seen = new Set();
+                  const unique = ranked.filter((r) => { const k = `${r.shop}|${r.price}`; if (seen.has(k)) return false; seen.add(k); return true; });
+                  entry = { shop: GOOGLE_SHOPPING, query, url: shoppingPageUrl(query), results: unique.filter((r) => r.colour_ok).slice(0, 12).sort(byPrice), other_colours: unique.filter((r) => !r.colour_ok).slice(0, 6).sort(byPrice) };
+                  if (unique.length) break;
+                } catch (e) {
+                  entry = { ...entry, error: e.message || 'Could not search' };
+                  break;
+                }
+              }
+              out.push(entry);
+            }
+            return send(res, 200, { query: queries[0], shops: out, in_app: inApp, google_shopping: hasShoppingKey() });
           }
           if (sub === 'sources' && parts[3] === 'from-link' && method === 'POST') {
             const b = await readBody(req);

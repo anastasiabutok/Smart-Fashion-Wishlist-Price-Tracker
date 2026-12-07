@@ -10,6 +10,9 @@ Requires Node 22.5+ (uses built-in `node:sqlite`, no npm install needed).
 
 On a phone on the same Wi-Fi open `http://<computer-ip>:3000` and use "Add to Home Screen".
 
+### More shops in "Compare prices" (Google Shopping)
+Zalando and Answear are searched directly. Many more shops (Farfetch, Mytheresa, Vitkac…) come from Google Shopping for the Czech Republic through [SerpApi](https://serpapi.com) (free: 250 searches a month; one search per "Compare prices" click, two when the first finds nothing). Create a free SerpApi account, copy `.env.example` to `.env` and put your key after `SERPAPI_KEY=`, then restart `npm start`. `.env` stays on your computer and is never committed. Without a key the app works as before.
+
 ## Known limits (MVP 1)
 - Paste a product link and the app tries to fill in name, brand, colour, sizes, price and photo (works on pages that expose standard product data, e.g. Zalando; may fail on shops that block automated requests, then fill in by hand). Shops needing a login (Zalando Lounge, BestSecret) cannot be read this way.
 - Whole wishlist: install the browser extension in `extension/` (see its README), open your wishlist, click it. On Zalando and Answear the extension reads brand, name, colour, price, your chosen size and photo from the wishlist cards, so the shop is not asked for each product. Only products on the wishlist itself are sent (cards with a "remove from wishlist" button); recently viewed or suggested products never are, and a page without a wishlist sends nothing. Sending again updates the price of products already in your list (this builds the price history). Afterwards the extension lists products from that shop's wishlist that are no longer on it and removes them only if you click Remove; shops you added by hand for comparison, and wishlist products the shop shows as unavailable, are never offered. When the app runs somewhere other than localhost, add its address to `host_permissions` in the manifest.

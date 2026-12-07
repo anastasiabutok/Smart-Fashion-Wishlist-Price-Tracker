@@ -75,20 +75,27 @@ async function itemsView() {
   const shopsOf = (i) => [...new Set(i.sources.map((s) => s.shop))];
   const priceOf = (i) => i.best?.final ?? i.last_price?.final ?? null;
   const dropOf = (i) => (i.change && i.change.to < i.change.from ? i.change.from - i.change.to : 0);
+  // A drop recorded in the last two days (today, yesterday or the day before).
+  const since = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
+  const recentDrop = (i) => dropOf(i) > 0 && i.change.date >= since;
+  const salePercent = (i) => i.sale?.percent ?? 0;
   const SHOW = {
     in_stock: ['In stock', (i) => !i.sold_out],
     all: ['Everything', () => true],
-    sold_out: ['Sold out', (i) => i.sold_out],
+    on_sale: ['On sale', (i) => salePercent(i) > 0],
+    dropped_2d: ['Cheaper in the last 2 days', recentDrop],
+    dropped: ['Price dropped (any time)', (i) => dropOf(i) > 0],
     last_piece: ['Last piece', (i) => i.sources.some((s) => s.availability === 'last_piece')],
-    dropped: ['Price dropped', (i) => dropOf(i) > 0],
+    sold_out: ['Sold out', (i) => i.sold_out],
     target: ['At target price', (i) => i.at_target],
   };
   const SORT = {
     newest: ['Newest first', (a, b) => b.id - a.id],
     cheap: ['Cheapest first', (a, b) => (priceOf(a) ?? Infinity) - (priceOf(b) ?? Infinity)],
     expensive: ['Most expensive first', (a, b) => (priceOf(b) ?? -1) - (priceOf(a) ?? -1)],
-    brand: ['Brand A–Z', (a, b) => String(a.brand ?? '').localeCompare(String(b.brand ?? ''), 'cs')],
+    sale: ['Biggest discount', (a, b) => salePercent(b) - salePercent(a)],
     drop: ['Biggest price drop', (a, b) => dropOf(b) - dropOf(a)],
+    brand: ['Brand A–Z', (a, b) => String(a.brand ?? '').localeCompare(String(b.brand ?? ''), 'cs')],
   };
   const CATEGORY_ORDER = ['Bags', 'Wallets', 'Belts', 'Shoes', 'Clothing', 'Lingerie, swim & nightwear', 'Accessories', 'Jewellery', 'Watches', 'Sunglasses', 'Other'];
   if (!SHOW[f.show]) f.show = 'in_stock';
@@ -106,10 +113,10 @@ async function itemsView() {
     const lastPiece = b?.availability === 'last_piece';
     return `<a class="tile${i.sold_out ? ' gone' : ''}" href="#/item/${i.id}">
       <div class="tile-img">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : ''}
-        <div class="tile-flags">${i.sold_out ? '<span class="flag">sold out</span>' : ''}${lastPiece ? '<span class="flag warn">last piece</span>' : ''}${drop ? `<span class="flag good">▼ ${Math.round((drop / i.change.from) * 100)} %</span>` : ''}${i.at_target ? '<span class="flag good">at target</span>' : ''}</div></div>
+        <div class="tile-flags">${i.sold_out ? '<span class="flag">sold out</span>' : ''}${i.sale ? `<span class="flag sale">sale −${i.sale.percent} %</span>` : ''}${drop ? `<span class="flag good">▼ ${Math.round((drop / i.change.from) * 100)} %${recentDrop(i) ? ' new' : ''}</span>` : ''}${lastPiece ? '<span class="flag warn">last piece</span>' : ''}${i.at_target ? '<span class="flag good">at target</span>' : ''}</div></div>
       <div class="tile-brand">${esc(i.brand ?? '')}</div>
       <div class="tile-name">${esc(i.name)}</div>
-      <div class="tile-price">${price == null ? '–' : i.sold_out ? `<span class="was">${money(price)}</span>` : money(price)}${drop ? ` <span class="strike">${money(i.change.from)}</span>` : ''}</div>
+      <div class="tile-price">${price == null ? '–' : i.sold_out ? `<span class="was">${money(price)}</span>` : money(price)}${i.sale ? ` <span class="strike">${money(i.sale.regular)}</span>` : drop ? ` <span class="strike">${money(i.change.from)}</span>` : ''}</div>
       <div class="tile-shop">${esc((b ?? i.last_price)?.shop ?? '')}${shopsOf(i).length > 1 ? ` · ${shopsOf(i).length} shops` : ''}</div>
     </a>`;
   };
@@ -217,6 +224,7 @@ async function itemView(id) {
         ${s.shop_type === 'gated' ? '<span class="badge">login needed</span>' : ''}
         ${s.uncertain ? '<span class="badge warn">uncertain match</span>' : ''}
         ${stockBadge(s.availability)}
+        ${s.regular_price != null && s.price != null && s.regular_price > s.price ? `<span class="badge sale">sale −${Math.round((1 - s.price / s.regular_price) * 100)} %, usual ${money(s.regular_price)}</span>` : ''}
         <div class="mute">${esc(s.age)}${s.code_used ? ` · code ${esc(s.code_used.code)}` : ''}</div>
       </div>
       <div style="text-align:right">

@@ -98,7 +98,11 @@ export function productCards(rawCards, pageUrl) {
     // In stock or not, as the shop shows it on the card: "Vyprodáno" / "Produkt již není dostupný"
     // (sold out) or "Poslední kus" (last piece).
     const availability = card.sold_out ? 'sold_out' : lines.some((l) => /^poslední kus$/i.test(l)) ? 'last_piece' : 'available';
-    out.push({ url, ...card, size: size || null, image_url: /^https:\/\//.test(raw.image ?? '') ? raw.image : null, availability });
+    // The shop's own usual price, shown next to a discounted one: "Běžná cena:" (usual price) on both
+    // shops, or Zalando's "Medián ceny:" (median price). Absent when the item is not reduced.
+    const usual = valueAfter(lines, 'běžná cena:') ?? valueAfter(lines, 'medián ceny:');
+    const regular_price_text = usual ? PRICE.exec(usual)?.[0].trim() ?? null : null;
+    out.push({ url, ...card, size: size || null, image_url: /^https:\/\//.test(raw.image ?? '') ? raw.image : null, availability, regular_price_text });
   }
   return out;
 }

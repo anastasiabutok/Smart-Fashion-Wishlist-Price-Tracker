@@ -79,5 +79,11 @@ export function latestChange(history) {
   return best;
 }
 
+// A shop's own discount: { regular, price, percent } when it shows a usual price above today's price.
+export function saleOf(source) {
+  if (!source || source.regular_price == null || source.price == null || source.regular_price <= source.price) return null;
+  return { regular: source.regular_price, price: source.price, percent: Math.round((1 - source.price / source.regular_price) * 100) };
+}
+
 // Sold out everywhere it is known; unknown stock counts as available.
 export const allSoldOut = (sources) => sources.length > 0 && sources.every(soldOut);

@@ -81,10 +81,10 @@ const wishlistCards = JSON.parse(readFileSync(new URL('./fixtures/zalando-wishli
 test('productCards reads brand, name, colour, current price, size and photo from wishlist cards', () => {
   const cards = productCards(wishlistCards, 'https://www.zalando.cz/boards/favorites');
   assert.deepEqual(cards, [
-    { url: 'https://www.zalando.cz/acme-hebo-jednoduche-tricko-white-ac121d00y-a11.html', brand: 'Acme', name: 'HEBO', color: 'white', price_text: '2 665,00 Kč', size: 'S', image_url: 'https://img01.ztat.net/article/spp-media-p1/aaa/bbb.jpg?imwidth=300', sold_out: true, availability: 'sold_out' },
-    { url: 'https://www.zalando.cz/acme-top-pearl-ac121e035-b11.html', brand: 'Acme', name: 'TOP MITZI', color: 'pearl', price_text: '3 000,00 Kč', size: '34', image_url: 'https://img01.ztat.net/article/spp-media-p1/ccc/ddd.jpg?imwidth=300', sold_out: false, availability: 'available' },
+    { url: 'https://www.zalando.cz/acme-hebo-jednoduche-tricko-white-ac121d00y-a11.html', brand: 'Acme', name: 'HEBO', color: 'white', price_text: '2 665,00 Kč', size: 'S', image_url: 'https://img01.ztat.net/article/spp-media-p1/aaa/bbb.jpg?imwidth=300', sold_out: true, availability: 'sold_out', regular_price_text: '4 100,00 Kč' },
+    { url: 'https://www.zalando.cz/acme-top-pearl-ac121e035-b11.html', brand: 'Acme', name: 'TOP MITZI', color: 'pearl', price_text: '3 000,00 Kč', size: '34', image_url: 'https://img01.ztat.net/article/spp-media-p1/ccc/ddd.jpg?imwidth=300', sold_out: false, availability: 'available', regular_price_text: '5 000,00 Kč' },
     // No model name: "Pásek - nero" is type and colour. A photo that is not a web address is dropped.
-    { url: 'https://www.zalando.cz/acme-pasek-nero-ac151d01t-k11.html', brand: 'Acme', name: 'Pásek', color: 'nero', price_text: '1 999,00 Kč', size: null, image_url: null, sold_out: false, availability: 'available' },
+    { url: 'https://www.zalando.cz/acme-pasek-nero-ac151d01t-k11.html', brand: 'Acme', name: 'Pásek', color: 'nero', price_text: '1 999,00 Kč', size: null, image_url: null, sold_out: false, availability: 'available', regular_price_text: null },
   ]);
   assert.deepEqual(productCards(wishlistCards, 'https://unknown-shop.example/'), []);
   assert.deepEqual(productCards(null, 'https://www.zalando.cz/'), []);
@@ -131,10 +131,10 @@ test('two imports of the same card at the same time save it once', async () => {
 test('productCards reads Answear wishlist cards, including prices and sizes written on one line', () => {
   const raw = JSON.parse(readFileSync(new URL('./fixtures/answear-wishlist-cards.json', import.meta.url), 'utf8'));
   assert.deepEqual(productCards(raw, 'https://answear.cz/wishlist'), [
-    { url: 'https://answear.cz/p/acme-reformer-bezova-rfm00001-17-1000001', brand: 'Acme', name: 'Reformer', color: 'béžová', price_text: '2899 Kč', size: 'One Size', sold_out: false, image_url: 'https://img2.ans-media.com/i/474x717/AW26-AAAA-99X_F1.avif?v=1', availability: 'last_piece' },
+    { url: 'https://answear.cz/p/acme-reformer-bezova-rfm00001-17-1000001', brand: 'Acme', name: 'Reformer', color: 'béžová', price_text: '2899 Kč', size: 'One Size', sold_out: false, image_url: 'https://img2.ans-media.com/i/474x717/AW26-AAAA-99X_F1.avif?v=1', availability: 'last_piece', regular_price_text: null },
     // Discount badges come before the brand; the current price comes before the usual one.
-    { url: 'https://answear.cz/p/acme-oboustranny-pasek-damsky-kozeny-cerny-1000002', brand: 'Acme', name: 'Oboustranný pásek dámský kožený', color: 'černá', price_text: '3899 Kč', size: 'S', sold_out: false, image_url: 'https://img2.ans-media.com/i/474x717/AW26-BBBB-99X_F1.avif?v=1', availability: 'last_piece' },
-    { url: 'https://answear.cz/p/acme-rukavice-damske-kozene-cerne-1000003', brand: 'Acme', name: 'Rukavice dámské kožené', color: 'černá', price_text: '3 699 Kč', size: 'M', sold_out: true, image_url: null, availability: 'sold_out' },
+    { url: 'https://answear.cz/p/acme-oboustranny-pasek-damsky-kozeny-cerny-1000002', brand: 'Acme', name: 'Oboustranný pásek dámský kožený', color: 'černá', price_text: '3899 Kč', size: 'S', sold_out: false, image_url: 'https://img2.ans-media.com/i/474x717/AW26-BBBB-99X_F1.avif?v=1', availability: 'last_piece', regular_price_text: '6299 Kč' },
+    { url: 'https://answear.cz/p/acme-rukavice-damske-kozene-cerne-1000003', brand: 'Acme', name: 'Rukavice dámské kožené', color: 'černá', price_text: '3 699 Kč', size: 'M', sold_out: true, image_url: null, availability: 'sold_out', regular_price_text: '5 799 Kč' },
   ]);
 });
 
@@ -234,5 +234,26 @@ test('sending the wishlist saves whether each product is in stock, and updates i
   // An unknown value from the page is ignored, not saved.
   await call('POST', 'import-cards', { cards: [{ ...hebo, availability: 'maybe' }] });
   assert.equal((await call('GET', `items/${ids[0]}`)).json.sources[0].availability, 'available');
+  server.close();
+});
+
+test('a reduced price is saved with the shop\'s usual price, and cleared when the sale ends', async () => {
+  const { server, call } = await wishlistApp();
+  const [, top] = productCards(wishlistCards, zalandoPage); // TOP MITZI: 3 000 Kč, usual 5 000 Kč
+  const id = (await call('POST', 'import-cards', { cards: [top] })).json.results[0].id;
+  let item = (await call('GET', `items/${id}`)).json;
+  assert.deepEqual(item.sale, { regular: 5000, price: 3000, percent: 40 });
+  assert.equal(item.sources[0].regular_price, 5000);
+  // A "usual price" below today's price is not a sale.
+  await call('POST', 'import-cards', { cards: [{ ...top, price_text: '6 000,00 Kč' }] });
+  item = (await call('GET', `items/${id}`)).json;
+  assert.equal(item.sale, null);
+  assert.equal(item.sources[0].regular_price, null);
+  // On the list: the change of price is there for "cheaper in the last 2 days".
+  await call('POST', 'import-cards', { cards: [{ ...top, price_text: '2 500,00 Kč' }] });
+  const listed = (await call('GET', 'items')).json.find((i) => i.id === id);
+  assert.equal(listed.change.to, 2500);
+  assert.equal(listed.change.date, new Date().toISOString().slice(0, 10));
+  assert.equal(listed.sale.percent, 50);
   server.close();
 });

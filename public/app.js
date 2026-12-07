@@ -62,7 +62,11 @@ async function itemsView() {
     view.innerHTML = '<p class="empty">Nothing tracked yet.<br>Tap “Check item” to compare an item across shops.</p>';
     return;
   }
-  view.innerHTML = items.map((i) => {
+  const matches = await api('GET', '/matches').catch(() => []);
+  const banner = matches.length
+    ? `<a class="card banner" href="#/matches">${matches.length} ${matches.length === 1 ? 'product looks' : 'products look'} like the same item at two shops. <u>Review</u></a>`
+    : '';
+  view.innerHTML = banner + items.map((i) => {
     const b = i.best;
     const img = imgUrl(i.image_url);
     return `<a class="card item" href="#/item/${i.id}" style="text-decoration:none;color:inherit">
@@ -311,10 +315,55 @@ async function codesView() {
   };
 }
 
+// Pairs the app thinks may be the same item at two shops. "Same item" combines them into one product
+// with both shops' prices; "Not the same" hides the pair for good.
+async function matchesView() {
+  titleEl.textContent = 'Same item?';
+  const pairs = await api('GET', '/matches');
+  if (!pairs.length) {
+    view.innerHTML = '<p class="empty">No possible matches right now.<br>New ones appear when your wishlists change.</p>';
+    return;
+  }
+  const side = (i) => {
+    const img = imgUrl(i.image_url);
+    const s = i.sources[0] || {};
+    return `<a class="side" href="#/item/${i.id}" style="text-decoration:none;color:inherit">
+      ${img ? `<img class="side-img" src="${esc(img)}" alt="" loading="lazy">` : '<div class="side-img"></div>'}
+      <div class="mute">${esc(i.sources.map((x) => x.shop).join(', '))}</div>
+      <div class="name">${esc(i.name)}</div>
+      <div class="mute">${esc([i.brand, i.color].filter(Boolean).join(' · '))}</div>
+      <div class="price">${money(s.price, s.currency)}</div></a>`;
+  };
+  view.innerHTML = `<p class="mute" style="margin-top:0">Same brand and model name, at two shops. Check the photos: if it is the same item, combine them to see both prices on one product.</p>`
+    + pairs.map((p, n) => `<div class="card" data-pair="${n}">
+      <div class="two">${side(p.a)}${side(p.b)}</div>
+      <div class="two" style="margin-top:12px">
+        <button class="primary" data-act="merge" data-n="${n}">Same item</button>
+        <button class="ghost" data-act="dismiss" data-n="${n}">Not the same</button>
+      </div></div>`).join('');
+  view.onclick = async (e) => {
+    const btn = e.target.closest('button[data-act]');
+    if (!btn) return;
+    const p = pairs[Number(btn.dataset.n)];
+    btn.disabled = true;
+    try {
+      if (btn.dataset.act === 'merge') {
+        await api('POST', '/matches/merge', { keep: p.a.id, merge: p.b.id });
+      } else {
+        await api('POST', '/matches/dismiss', { a: p.a.id, b: p.b.id });
+      }
+      await matchesView(); // pairs that included a combined product change, so ask again
+    } catch (err) {
+      btn.disabled = false;
+      alert(err.message);
+    }
+  };
+}
+
 // --- router ---------------------------------------------------------------
 async function route() {
   const [, page, id] = (location.hash || '#/items').split('/');
-  document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.nav === (page === 'item' ? 'items' : page)));
+  document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.nav === (page === 'item' || page === 'matches' ? 'items' : page)));
   profileBtn.textContent = profile();
   view.onclick = null;
   try {
@@ -322,6 +371,7 @@ async function route() {
     else if (page === 'add') addView();
     else if (page === 'import') importView();
     else if (page === 'codes') await codesView();
+    else if (page === 'matches') await matchesView();
     else await itemsView();
   } catch (e) {
     view.innerHTML = `<p class="empty">${esc(e.message)}</p>`;

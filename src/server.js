@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb, createStore } from './db.js';
 import { rankSources, atOrBelowTarget } from './pricing.js';
 import { extractFromUrl, downloadImage, matchProduct, parsePrice, shopFromHost } from './extract.js';
+import { suggestMatches, pairKey } from './match.js';
 
 const PUBLIC_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..', 'public');
 const MIME = {
@@ -139,6 +140,34 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
             }
           }
           return send(res, 200, { results });
+        }
+
+        // Products that may be the same item at two shops (see match.js). GET lists the suggestions;
+        // the person then combines a pair (merge) or says it is not the same item (dismiss).
+        if (kind === 'matches') {
+          const codes = store.listCodes(profile);
+          if (!id && method === 'GET') {
+            const items = store.listItems(profile);
+            const sources = new Map(items.map((i) => [i.id, store.sourcesFor(i.id)]));
+            const byId = new Map(items.map((i) => [i.id, i]));
+            const pairs = suggestMatches(items.map((i) => ({ ...i, shops: sources.get(i.id).map((s) => s.shop) })), store.dismissedPairs(profile));
+            return send(res, 200, pairs.slice(0, 100).map((p) => ({ a: itemView(byId.get(p.a), codes), b: itemView(byId.get(p.b), codes), shared: p.shared, score: p.score })));
+          }
+          if (id === 'merge' && method === 'POST') {
+            const b = await readBody(req);
+            const keep = Number(b.keep), merge = Number(b.merge);
+            const r = store.mergeItems(profile, keep, merge);
+            if (!r) return send(res, 404, { error: 'not found' });
+            await dropImage(r.photoToDrop);
+            return send(res, 200, itemView(store.getItem(profile, keep), codes));
+          }
+          if (id === 'dismiss' && method === 'POST') {
+            const b = await readBody(req);
+            const a = Number(b.a), c = Number(b.b);
+            if (!store.getItem(profile, a) || !store.getItem(profile, c)) return send(res, 404, { error: 'not found' });
+            store.dismissPair(profile, pairKey(a, c));
+            return send(res, 204, {});
+          }
         }
 
         // Which products of this shop are in the app but no longer on the wishlist page the extension

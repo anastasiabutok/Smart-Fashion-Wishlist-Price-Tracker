@@ -1,0 +1,73 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { suggestMatches, pairKey } from '../src/match.js';
+import { openDb, createStore } from '../src/db.js';
+import { createApp } from '../src/server.js';
+
+// Names as the two shops really write them (Zalando: model name; Answear: Czech description).
+const perryZ = { id: 1, brand: 'Tory Burch', name: 'PERRY MINI TOTE', color: 'black', shops: ['Zalando'] };
+const perryA = { id: 2, brand: 'Tory Burch', name: 'Kožená kabelka Tory Burch Perry', color: 'černá', shops: ['Answear'] };
+const perryRed = { id: 3, brand: 'Tory Burch', name: 'PERRY TOTE', color: 'dark carmine', shops: ['Zalando'] };
+const romyA = { id: 4, brand: 'Tory Burch', name: 'Taška dámská kožená Romy Small', color: 'hnědá', shops: ['Answear'] };
+const beltA = { id: 5, brand: 'Tory Burch', name: 'Oboustranný pásek dámský kožený', color: 'černá', shops: ['Answear'] };
+const beltZ = { id: 6, brand: 'Tory Burch', name: 'Pásek', color: 'black', shops: ['Zalando'] };
+const kiraA = { id: 7, brand: 'Tory Burch', name: 'Kožená kabelka Tory Burch Kira Croc Mini Top', color: 'červená', shops: ['Answear'] };
+const kiraCase = { id: 8, brand: 'Tory Burch', name: 'KIRA DIAMOND QUILT DISTRESSED SMALL ZIP CARD CASE', color: 'dark carmine', shops: ['Zalando'] };
+const brooklynZ = { id: 9, brand: 'COACH', name: 'BROOKLYN 39', color: 'dark stone', shops: ['Zalando'] };
+const brooklynA = { id: 10, brand: 'Coach', name: 'Kožená kabelka Coach Brooklyn Shoulder Bag 39', color: 'hnědá', shops: ['Answear'] };
+
+test('suggests the same model at two shops, written differently, with matching colours', () => {
+  const pairs = suggestMatches([perryZ, perryA, brooklynZ, brooklynA]);
+  assert.deepEqual(pairs.map((p) => [p.a, p.b, p.shared]), [[1, 2, ['perry']], [9, 10, ['brooklyn', '39']]]);
+});
+
+test('does not suggest pairs that are clearly different', () => {
+  assert.deepEqual(suggestMatches([perryRed, perryA]), [], 'red and black');
+  assert.deepEqual(suggestMatches([perryZ, { ...perryRed, color: 'black' }]), [], 'two products of the same shop');
+  assert.deepEqual(suggestMatches([beltA, beltZ]), [], 'only words like "pásek" (belt) in common');
+  assert.deepEqual(suggestMatches([kiraA, kiraCase]), [], 'one shared word out of many');
+  assert.deepEqual(suggestMatches([perryZ, romyA]), [], 'different model');
+  assert.deepEqual(suggestMatches([perryZ, { ...perryA, brand: 'Coach' }]), [], 'different brand');
+  assert.deepEqual(suggestMatches([perryZ, perryA], new Set([pairKey(2, 1)])), [], 'said "not the same" before');
+});
+
+async function app(t) {
+  const server = http.createServer(createApp(createStore(openDb(':memory:')), { uploadDir: mkdtempSync(join(tmpdir(), 'match-')) }));
+  await new Promise((r) => server.listen(0, r));
+  t.after(() => server.close()); // also when a test fails, so the run never hangs
+  const call = (method, path, body, profile = 'nasta') => fetch(`http://127.0.0.1:${server.address().port}/api/${path}`, { method, headers: { 'content-type': 'application/json', 'x-profile': profile }, body: body ? JSON.stringify(body) : undefined }).then(async (r) => ({ status: r.status, json: r.status === 204 ? null : await r.json() }));
+  return { call };
+}
+
+test('combining a pair gives one product with both shops and their price history', async (t) => {
+  const { call } = await app(t);
+  const z = (await call('POST', 'items', { name: 'PERRY MINI TOTE', brand: 'Tory Burch', color: 'black', sizes: 'One Size', sources: [{ shop: 'Zalando', price: 7920, url: 'https://www.zalando.cz/perry' }] })).json;
+  const a = (await call('POST', 'items', { name: 'Kožená kabelka Tory Burch Perry', brand: 'Tory Burch', color: 'černá', target_price: 7000, sources: [{ shop: 'Answear', price: 10990, url: 'https://answear.cz/p/perry' }] })).json;
+  const pairs = (await call('GET', 'matches')).json;
+  assert.deepEqual(pairs.map((p) => [p.a.id, p.b.id]), [[z.id, a.id]]);
+
+  assert.equal((await call('POST', 'matches/merge', { keep: z.id, merge: a.id }, 'mom')).status, 404, 'not another profile');
+  const merged = (await call('POST', 'matches/merge', { keep: z.id, merge: a.id })).json;
+  assert.deepEqual(merged.sources.map((s) => [s.shop, s.price, Boolean(s.cheapest)]), [['Zalando', 7920, true], ['Answear', 10990, false]]);
+  assert.equal(merged.name, 'PERRY MINI TOTE');
+  assert.equal(merged.target_price, 7000, 'empty details are filled from the other product');
+  assert.equal((await call('GET', `items/${a.id}`)).status, 404);
+  assert.deepEqual((await call('GET', `items/${z.id}`)).json.history.map((h) => [h.shop, h.price]), [['Zalando', 7920], ['Answear', 10990]]);
+  assert.deepEqual((await call('GET', 'matches')).json, [], 'a combined product is not suggested again');
+});
+
+test('"Not the same" hides a pair for good', async (t) => {
+  const { call } = await app(t);
+  const z = (await call('POST', 'items', { name: 'BROOKLYN 39', brand: 'Coach', color: 'dark stone', sources: [{ shop: 'Zalando', price: 11898, url: 'https://www.zalando.cz/b' }] })).json;
+  const a = (await call('POST', 'items', { name: 'Kožená kabelka Coach Brooklyn Shoulder Bag 39', brand: 'Coach', color: 'hnědá', sources: [{ shop: 'Answear', price: 10399, url: 'https://answear.cz/p/b' }] })).json;
+  assert.equal((await call('GET', 'matches')).json.length, 1);
+  assert.equal((await call('POST', 'matches/dismiss', { a: a.id, b: z.id })).status, 204);
+  assert.deepEqual((await call('GET', 'matches')).json, []);
+  assert.equal((await call('GET', 'matches', null, 'mom')).json.length, 0);
+  assert.equal((await call('POST', 'matches/dismiss', { a: a.id, b: 9999 })).status, 404);
+  assert.equal((await call('GET', 'items')).json.length, 2, 'nothing is deleted');
+});

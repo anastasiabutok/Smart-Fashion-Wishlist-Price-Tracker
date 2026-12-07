@@ -19,4 +19,4 @@ On a phone on the same Wi-Fi open `http://<computer-ip>:3000` and use "Add to Ho
 - Profiles are a name, not a login: anyone who types the same name sees that profile. Add real auth before hosting it publicly.
 - A link priced in another currency (e.g. Shopbop in USD) is converted to CZK once, when added, at the Czech National Bank's daily rate. Shipping, customs and card fees are not included. If no rate is available the price is left for you to enter by hand. Prices typed by hand are treated as CZK.
 - Only the single best discount code is applied (no stacking).
-- Matching the same item across shops is manual (shop sources are attached by you).
+- Same item at two shops: the app suggests products that may be the same item (same brand, a shared model name such as "Perry" or "Brooklyn 39", colours that do not clash) on a "Same item?" page linked from Items. "Same item" combines them into one product with both shops' prices and history; "Not the same" hides the pair for good. Nothing is combined without your click. It only compares products already in the app; it does not search other shops.

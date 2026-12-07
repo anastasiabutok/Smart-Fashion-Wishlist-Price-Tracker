@@ -49,6 +49,8 @@ export function openDb(path = 'data.sqlite') {
   // Only those can be removed when they disappear from the wishlist; shops added by hand never are.
   const sourceColumns = db.prepare('PRAGMA table_info(sources)').all().map((c) => c.name);
   if (!sourceColumns.includes('origin')) db.exec('ALTER TABLE sources ADD COLUMN origin TEXT');
+  // Suggested same-item pairs the person said are not the same ("12-48": the two item ids, smaller first).
+  db.exec('CREATE TABLE IF NOT EXISTS match_dismissed (profile TEXT NOT NULL, pair TEXT NOT NULL, PRIMARY KEY (profile, pair))');
   return db;
 }
 
@@ -125,6 +127,27 @@ export function createStore(db) {
                 (SELECT COUNT(*) FROM sources s2 WHERE s2.item_id = s.item_id) AS shops
          FROM sources s JOIN items i ON i.id = s.item_id WHERE i.profile = ? AND s.shop = ?`
       ).all(profile, shop);
+    },
+    dismissedPairs(profile) {
+      return new Set(q('SELECT pair FROM match_dismissed WHERE profile = ?').all(profile).map((r) => r.pair));
+    },
+    dismissPair(profile, pair) {
+      q('INSERT OR IGNORE INTO match_dismissed (profile, pair) VALUES (?, ?)').run(profile, pair);
+    },
+    // Combines two products the person confirmed are the same item: the second one's shops (with their
+    // price history) move to the first, empty details of the first are filled from the second, and the
+    // second product is deleted. Returns { photoToDrop } (the second photo when it is no longer used),
+    // or null when either product is not this profile's.
+    mergeItems(profile, keepId, mergeId) {
+      const keep = this.getItem(profile, keepId);
+      const merge = this.getItem(profile, mergeId);
+      if (!keep || !merge || keepId === mergeId) return null;
+      q('UPDATE sources SET item_id = ?, uncertain = 0 WHERE item_id = ?').run(keepId, mergeId);
+      q(`UPDATE items SET brand = COALESCE(brand, ?), color = COALESCE(color, ?), sizes = COALESCE(sizes, ?),
+           image_url = COALESCE(image_url, ?), target_price = COALESCE(target_price, ?) WHERE id = ? AND profile = ?`)
+        .run(merge.brand, merge.color, merge.sizes, merge.image_url, merge.target_price, keepId, profile);
+      q('DELETE FROM items WHERE id = ? AND profile = ?').run(mergeId, profile);
+      return { photoToDrop: keep.image_url && merge.image_url !== keep.image_url ? merge.image_url : null };
     },
     // Removes one shop entry; the product goes too when it has no shop left. Returns its photo if deleted.
     removeShopEntry(profile, sourceId) {

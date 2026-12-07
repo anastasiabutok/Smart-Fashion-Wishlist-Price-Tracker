@@ -273,19 +273,20 @@ const tokens = (s) => new Set(norm(s).split(/\s+/).filter((t) => t.length > 1));
 const GENERIC_WORDS = new Set('kabelka kabelky taska damska damske damsky kozena kozeny semisova pres rameno crossbody nakupni vakova leather suede womens shoulder tote bag'.split(' '));
 const modelWords = (s) => new Set([...tokens(s)].filter((t) => !GENERIC_WORDS.has(t)));
 
-// Shops name colours in Czech or with fancy names. albarossa is labelled bordeaux on Zalando.
+// Shops name colours in Czech, Italian (Zalando often: nero, bianco) or with fancy names.
+// albarossa is labelled bordeaux on Zalando.
 const COLOUR_FAMILIES = {
-  black: 'black cerna cerny', brown: 'brown hneda hnedy cocoa chocolate espresso', beige: 'beige bezova bezovy cream ecru sand',
-  white: 'white bila bily ivory', red: 'red cervena cerveny', burgundy: 'burgundy bordeaux burgundska vinova wine albarossa',
-  blue: 'blue modra modry navy namornicka', green: 'green zelena zeleny olive khaki', pink: 'pink ruzova ruzovy',
-  grey: 'grey gray seda sedy', yellow: 'yellow zluta zluty', purple: 'purple fialova fialovy lilac', orange: 'orange oranzova oranzovy',
+  black: 'black cerna cerny nero noir', brown: 'brown hneda hnedy cocoa chocolate espresso marrone', beige: 'beige bezova bezovy cream ecru sand',
+  white: 'white bila bily ivory bianco blanc', red: 'red cervena cerveny rosso rouge carmine', burgundy: 'burgundy bordeaux burgundska vinova wine albarossa bordo',
+  blue: 'blue modra modry navy namornicka blu', green: 'green zelena zeleny olive khaki verde', pink: 'pink ruzova ruzovy rosa',
+  grey: 'grey gray seda sedy grigio', yellow: 'yellow zluta zluty giallo', purple: 'purple fialova fialovy lilac', orange: 'orange oranzova oranzovy',
 };
 const colourFamilies = (s) => {
   const t = tokens(s);
   return new Set(Object.keys(COLOUR_FAMILIES).filter((f) => COLOUR_FAMILIES[f].split(' ').some((w) => t.has(w))));
 };
 // Different only when both colours are understood and share nothing; an unknown fancy name proves nothing.
-function coloursDiffer(a, b) {
+export function coloursDiffer(a, b) {
   const tb = tokens(b);
   if ([...tokens(a)].some((t) => tb.has(t))) return false;
   const fa = colourFamilies(a), fb = colourFamilies(b);

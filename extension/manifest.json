@@ -1,9 +1,10 @@
 {
   "manifest_version": 3,
   "name": "Price Tracker: send wishlist",
-  "version": "0.1.0",
-  "description": "Sends the products on the shop page you are looking at (for example your wishlist) to your Price Tracker app.",
-  "permissions": ["activeTab", "scripting", "storage"],
-  "host_permissions": ["http://localhost:3000/*", "http://127.0.0.1:3000/*"],
+  "version": "0.2.0",
+  "description": "Sends your shop wishlist to your Price Tracker app, by click or automatically once a day.",
+  "permissions": ["activeTab", "scripting", "storage", "alarms"],
+  "host_permissions": ["http://localhost:3000/*", "http://127.0.0.1:3000/*", "https://*.zalando.cz/*", "https://*.answear.cz/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
   "action": { "default_popup": "popup.html", "default_title": "Send products to Price Tracker" }
 }

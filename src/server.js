@@ -5,10 +5,10 @@ import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb, createStore } from './db.js';
 import { rankSources, atOrBelowTarget } from './pricing.js';
-import { extractFromUrl, downloadImage, matchProduct, parsePrice, shopFromHost, fetchHtml, coloursMatch } from './extract.js';
-import { suggestMatches, pairKey, sameItemScore, searchQueries, typeWord, sameBrandAndType } from './match.js';
+import { extractFromUrl, downloadImage, matchProduct, parsePrice, shopFromHost, fetchHtml, coloursMatch, coloursDiffer } from './extract.js';
+import { suggestMatches, pairKey, sameItemScore, searchQueries, typeWord, sameBrandAndType, googleQuery } from './match.js';
 import { SEARCHABLE_SHOPS, searchUrl, parseSearchResults } from './search.js';
-import { GOOGLE_SHOPPING, hasShoppingKey, searchGoogleShopping, shoppingPageUrl } from './shopping.js';
+import { GOOGLE_SHOPPING, hasShoppingKey, searchGoogleShopping, productStores, shoppingPageUrl } from './shopping.js';
 
 const PUBLIC_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..', 'public');
 const MIME = {
@@ -40,6 +40,11 @@ export const shopType = (shop) => (GATED.has(String(shop).toLowerCase()) ? 'gate
 
 // Shops refuse requests that come too fast (Zalando after about 10 quick page reads).
 const IMPORT_DELAY_MS = 3000;
+
+// Google Shopping: used and second-hand offers are left out; answers are kept 12 hours per product,
+// so clicking Compare again does not use up the monthly searches.
+const USED_OFFER = /\b(used|pre-?owned|pre-?loved|second[- ]?hand|vintage|použit[ýáé]?|bazar)\b|二手|中古/i;
+const GOOGLE_CACHE_MS = 12 * 60 * 60 * 1000;
 
 export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'uploads', fetchFn, importDelayMs = IMPORT_DELAY_MS, ratesFn } = {}) {
   const readRaw = async (req) => {
@@ -76,6 +81,7 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
       return `/uploads/${name}`;
     } catch { return null; }
   };
+  const googleCache = new Map();
   const dropImage = async (stored) => {
     const name = String(stored ?? '').replace(/^\/uploads\//, '');
     if (UPLOAD_NAME.test(name)) await unlink(join(uploadDir, name)).catch(() => {}); // only the app's own photo files
@@ -354,39 +360,66 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
             if (hasShoppingKey()) {
               const plain = (s) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
               const searched = new Set(out.filter((e) => e.results.length).map((e) => e.shop));
-              // The product type helps Google a lot ("... miller reversible belt" finds belts, without it
-              // sandals). At most two searches per click, to save the monthly allowance.
-              const type = typeWord(me);
-              const googleQueries = [...new Set([type ? `${queries[0]} ${type}` : queries[0], queries[0]])].slice(0, 2);
-              let entry = { shop: GOOGLE_SHOPPING, query: googleQueries[0], url: shoppingPageUrl(googleQueries[0]), results: [], other_colours: [], similar: [] };
-              for (const query of googleQueries) {
-                try {
-                  const found = (await searchGoogleShopping(query, { fetchFn, ratesFn }))
-                    .filter((r) => !have.has(r.shop) && !searched.has(r.shop) && !known.has(r.url))
-                    // Used and second-hand offers are not the item you want new.
-                    .filter((r) => !/\b(used|pre-?owned|pre-?loved|second[- ]?hand|vintage|použit[ýáé]?|bazar)\b|二手|中古/i.test(r.name))
-                    .map((r) => ({ ...r, scoreAs: { ...r, brand: plain(r.name).includes(plain(item.brand)) ? item.brand : null, color: r.name } }));
-                  const ranked = found
-                    .map((r) => ({ ...r, match: sameItemScore(me, r.scoreAs, { ignoreColour: true, strict: true }), colour_ok: Boolean(sameItemScore(me, r.scoreAs, { strict: true })), same_colour: Boolean(item.color && coloursMatch(item.color, r.scoreAs.color)) }))
-                    .filter((r) => r.match)
-                    .sort((x, y) => (y.same_colour - x.same_colour) || (y.match.score - x.match.score))
-                    .map(({ scoreAs, ...r }) => r);
-                  // One line per shop and price: Google often lists the same offer twice.
-                  const seen = new Set();
-                  const unique = ranked.filter((r) => { const k = `${r.shop}|${r.price}`; if (seen.has(k)) return false; seen.add(k); return true; });
-                  const listed = exactFirst(unique.filter((r) => r.colour_ok), 12);
-                  // Same brand and type, but the title does not name the model: shown as similar, to check.
-                  const shown = new Set(unique.map((r) => r.url));
-                  const sameKind = found
-                    .filter((r) => !shown.has(r.url) && sameBrandAndType(me, r.scoreAs))
-                    .filter((r) => { const k = `${r.shop}|${r.price}`; if (seen.has(k)) return false; seen.add(k); return true; })
-                    .map(({ scoreAs, ...r }) => r);
-                  entry = { shop: GOOGLE_SHOPPING, query, url: shoppingPageUrl(query), results: listed.results, similar: [...listed.similar, ...sameKind].sort(byPrice).slice(0, 8), other_colours: unique.filter((r) => !r.colour_ok).slice(0, 6).sort(byPrice) };
-                  if (unique.length || sameKind.length) break;
-                } catch (e) {
-                  entry = { ...entry, error: e.message || 'Could not search' };
-                  break;
+              // Not a shop already on the product, not a shop searched directly, and not used/second-hand.
+              const usable = (r) => !have.has(r.shop) && !searched.has(r.shop) && !known.has(r.url) && !USED_OFFER.test(r.name);
+              const scored = (r) => ({ ...r, scoreAs: { ...r, brand: plain(r.name).includes(plain(item.brand)) ? item.brand : null, color: r.name } });
+              const cacheKey = `${profile}|${itemId}`;
+              const cached = googleCache.get(cacheKey);
+              let entry;
+              if (cached && Date.now() - cached.at < GOOGLE_CACHE_MS) {
+                // Clicked again within 12 hours: the same answer, without using more searches.
+                const keep = (list) => (list ?? []).filter(usable);
+                entry = { ...cached.entry, results: keep(cached.entry.results), similar: keep(cached.entry.similar), other_colours: keep(cached.entry.other_colours), from_cache: true };
+              } else {
+                // First the product's own name as the brand writes it, with the type in English
+                // ('Tory Burch 1" Miller Reversible belt'), then the short model search with the type.
+                // At most two searches, plus two product pages, per click.
+                const type = typeWord(me);
+                const googleQueries = [...new Set([googleQuery(me), type ? `${queries[0]} ${type}` : queries[0]].filter(Boolean))].slice(0, 2);
+                entry = { shop: GOOGLE_SHOPPING, query: googleQueries[0], url: shoppingPageUrl(googleQueries[0]), results: [], other_colours: [], similar: [] };
+                const rank = (found) => found
+                  .map((r) => {
+                    const match = sameItemScore(me, r.scoreAs, { ignoreColour: true, strict: true }) || r.groupMatch || null;
+                    const colourOk = Boolean(match) && !(item.color && coloursDiffer(item.color, r.scoreAs.color));
+                    return { ...r, match, colour_ok: colourOk, same_colour: Boolean(item.color && coloursMatch(item.color, r.scoreAs.color)) };
+                  })
+                  .filter((r) => r.match)
+                  .sort((x, y) => (y.same_colour - x.same_colour) || (y.match.score - x.match.score));
+                for (const query of googleQueries) {
+                  try {
+                    let found = (await searchGoogleShopping(query, { fetchFn, ratesFn })).filter(usable).map(scored);
+                    let ranked = rank(found);
+                    if (!ranked.some((r) => r.colour_ok)) {
+                      // Google's summaries are vague ("Belt Dámské TORY BURCH"). Its page for such a product
+                      // lists every shop with its own title; when one of them names the model, Google has
+                      // grouped them all as this same product.
+                      const groups = found.filter((r) => r.token && sameBrandAndType(me, r.scoreAs)).sort((x, y) => y.multiple - x.multiple).slice(0, 2);
+                      for (const g of groups) {
+                        const stores = (await productStores(g.token, { fetchFn, ratesFn })).filter(usable).map(scored);
+                        const groupMatch = stores.map((s) => sameItemScore(me, s.scoreAs, { ignoreColour: true, strict: true })).find(Boolean) ?? null;
+                        found = [...found.filter((r) => r !== g), ...stores.map((s) => ({ ...s, groupMatch }))];
+                      }
+                      ranked = rank(found);
+                    }
+                    const clean = ({ scoreAs, groupMatch, token, multiple, ...r }) => r;
+                    // One line per shop and price: Google often lists the same offer twice.
+                    const seen = new Set();
+                    const unique = ranked.filter((r) => { const k = `${r.shop}|${r.price}`; if (seen.has(k)) return false; seen.add(k); return true; }).map(clean);
+                    const listed = exactFirst(unique.filter((r) => r.colour_ok), 12);
+                    // Same brand and type, but the title does not name the model: shown as similar, to check.
+                    const shown = new Set(unique.map((r) => r.url));
+                    const sameKind = found
+                      .filter((r) => !shown.has(r.url) && sameBrandAndType(me, r.scoreAs))
+                      .filter((r) => { const k = `${r.shop}|${r.price}`; if (seen.has(k)) return false; seen.add(k); return true; })
+                      .map(clean);
+                    entry = { shop: GOOGLE_SHOPPING, query, url: shoppingPageUrl(query), results: listed.results, similar: [...listed.similar, ...sameKind].sort(byPrice).slice(0, 8), other_colours: unique.filter((r) => !r.colour_ok).slice(0, 6).sort(byPrice) };
+                    if (unique.length || sameKind.length) break;
+                  } catch (e) {
+                    entry = { ...entry, error: e.message || 'Could not search' };
+                    break;
+                  }
                 }
+                if (!entry.error) googleCache.set(cacheKey, { at: Date.now(), entry });
               }
               out.push(entry);
             }

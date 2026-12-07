@@ -387,7 +387,7 @@ async function compareInto(box, i, onAdded) {
       <div class="grow"><div class="name">${esc(x.shop)}${n === 0 ? '<span class="badge good">cheapest</span>' : ''}</div>
         <a href="${esc(x.mine ? `#/item/${x.item_id}` : safeUrl(x.url))}" ${x.mine ? '' : 'target="_blank" rel="noopener"'} class="mute" style="color:inherit">${esc(x.name)}</a>
         <div class="mute">${esc(x.color || '')}${x.saved ? '<span class="badge">this product</span>' : ''}${x.mine ? '<span class="badge">in your list</span>' : ''}${x.same_colour ? '<span class="badge good">same colour</span>' : ''}${x.via ? ` <span>via ${esc(x.via)}</span>` : ''}</div></div>
-      <div style="text-align:right"><div class="price">${money(x.price)}</div>${x.foreign_price != null ? `<div class="mute">from ${money(x.foreign_price, x.foreign_currency)}</div>` : ''}${action}</div></div>`;
+      <div style="text-align:right"><div class="price">${money(x.price)}</div>${x.foreign_price != null ? `<div class="mute">from ${money(x.foreign_price, x.foreign_currency)}</div>` : ''}${x.delivery != null ? `<div class="mute">${x.delivery ? `+ ${money(x.delivery)} delivery` : 'free delivery'}</div>` : ''}${action}</div></div>`;
   };
   const notes = [
     ...r.shops.filter((s) => s.error).map((s) => `${s.shop}: ${s.error}`),

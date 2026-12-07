@@ -45,6 +45,29 @@ const typeFamilies = (text) => {
 // Name, type and links of a product, whichever it has.
 const typeText = (p) => [p.name, p.type, p.url, ...(p.urls ?? [])].filter(Boolean).join(' ');
 
+// Words for Google: the product's own name as the brand writes it, keeping details such as 1" (the
+// width of a belt), without the brand repeated and without Czech describing words, plus the type in
+// English: 'Oboustranný kožený pásek Tory Burch 1" Miller Reversible' -> 'Tory Burch 1" Miller Reversible belt'.
+const CZECH_DESCRIBING = new Set(`
+  kabelka kabelky taska tasky kozena kozeny kozene damska damsky damske panska pansky semisova semisove
+  bavlneny bavlnena bavlnene lnene lneny lnena vlnene vlneny crossbody pres rameno pasek oboustranny
+  oboustranna svetr baleriny tenisky boty slunecni bryle penezenka pouzdro karty kosikova nakupni vakova
+  rukavice saty sukne bunda kalhoty kratasy tricko hodinky barva velka mala
+  cerna hneda bezova bila cervena modra zelena seda ruzova
+`.trim().split(/\s+/));
+export function googleQuery(p) {
+  const brand = new Set(norm(p.brand).split(' '));
+  const kept = String(p.name ?? '').split(/\s+/).filter((w) => {
+    const n = norm(w);
+    return n && !CZECH_DESCRIBING.has(n) && !brand.has(n);
+  });
+  if (!kept.some((w) => /[a-z]/i.test(norm(w)))) return '';
+  const type = typeWord(p);
+  const words = [String(p.brand ?? '').trim(), ...kept];
+  if (type && !kept.some((w) => typeFamilies(w).size)) words.push(type);
+  return words.join(' ').replace(/\s+/g, ' ').trim();
+}
+
 // The product type in English, for search words ("belt"), or '' when unknown.
 const TYPE_WORD = { belt: 'belt', bag: 'bag', wallet: 'wallet', watch: 'watch', glasses: 'sunglasses', shoes: 'shoes', gloves: 'gloves', scarf: 'scarf' };
 export function typeWord(p) {

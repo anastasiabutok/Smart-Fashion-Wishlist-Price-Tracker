@@ -26,7 +26,30 @@ const modelWords = (item) => {
 // One shared model word out of four or more ("KIRA" vs "KIRA DIAMOND QUILT ... ZIP CARD CASE") is too weak.
 const MIN_SCORE = 0.25;
 
-export const pairKey =(x, y) => (x < y ? `${x}-${y}` : `${y}-${x}`);
+export const pairKey = (x, y) => (x < y ? `${x}-${y}` : `${y}-${x}`);
+
+// How likely two products (from different shops) are the same item: { shared, score }, or null when
+// the brand differs, the colours clearly differ, or too few model words match.
+// With { ignoreColour: true } it only asks "same model?", for showing other colours of a model.
+export function sameItemScore(a, b, { ignoreColour = false } = {}) {
+  if (!norm(a.brand) || norm(a.brand) !== norm(b.brand)) return null;
+  if (!ignoreColour && a.color && b.color && coloursDiffer(a.color, b.color)) return null;
+  const wa = modelWords(a), wb = modelWords(b);
+  // Model numbers must agree: a "Brooklyn 39" is not a "Brooklyn 26" (a different size of bag).
+  const na = [...wa].filter((w) => /^\d+$/.test(w)), nb = [...wb].filter((w) => /^\d+$/.test(w));
+  if (na.length && nb.length && !na.some((n) => nb.includes(n))) return null;
+  const shared = [...wa].filter((w) => wb.has(w));
+  if (!shared.length) return null;
+  const score = shared.length / new Set([...wa, ...wb]).size;
+  return score < MIN_SCORE ? null : { shared, score };
+}
+
+// What to type into a shop's search for this product: brand and model words ("coach brooklyn 39").
+// Empty when the name has no model words (for example just "Pásek"), because such a search finds anything.
+export function searchQuery(item) {
+  const words = [...modelWords(item)];
+  return words.length ? `${norm(item.brand)} ${words.join(' ')}` : '';
+}
 
 // items: [{ id, brand, name, color, shops: ['Zalando', ...] }]. dismissed: Set of pairKey.
 // Returns [{ a, b, shared, score }] with a < b, best first. score is shared model words / all model words.
@@ -36,7 +59,7 @@ export function suggestMatches(items, dismissed = new Set()) {
     const brand = norm(it.brand);
     if (!brand) continue;
     if (!byBrand.has(brand)) byBrand.set(brand, []);
-    byBrand.get(brand).push({ ...it, words: modelWords(it) });
+    byBrand.get(brand).push(it);
   }
   const out = [];
   for (const group of byBrand.values()) {
@@ -45,12 +68,9 @@ export function suggestMatches(items, dismissed = new Set()) {
         const [a, b] = group[i].id < group[j].id ? [group[i], group[j]] : [group[j], group[i]];
         if (a.shops.some((s) => b.shops.includes(s))) continue; // two products of one shop are different products
         if (dismissed.has(pairKey(a.id, b.id))) continue;
-        if (a.color && b.color && coloursDiffer(a.color, b.color)) continue;
-        const shared = [...a.words].filter((w) => b.words.has(w));
-        if (!shared.length) continue;
-        const score = shared.length / new Set([...a.words, ...b.words]).size;
-        if (score < MIN_SCORE) continue;
-        out.push({ a: a.id, b: b.id, shared, score });
+        const m = sameItemScore(a, b);
+        if (!m) continue;
+        out.push({ a: a.id, b: b.id, ...m });
       }
     }
   }

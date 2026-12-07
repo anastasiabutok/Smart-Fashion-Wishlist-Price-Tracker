@@ -5,8 +5,9 @@ import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb, createStore } from './db.js';
 import { rankSources, atOrBelowTarget } from './pricing.js';
-import { extractFromUrl, downloadImage, matchProduct, parsePrice, shopFromHost } from './extract.js';
-import { suggestMatches, pairKey } from './match.js';
+import { extractFromUrl, downloadImage, matchProduct, parsePrice, shopFromHost, fetchHtml, coloursMatch } from './extract.js';
+import { suggestMatches, pairKey, sameItemScore, searchQuery } from './match.js';
+import { SEARCHABLE_SHOPS, searchUrl, parseSearchResults } from './search.js';
 
 const PUBLIC_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..', 'public');
 const MIME = {
@@ -291,6 +292,38 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
               await unlink(join(uploadDir, old.slice(9))).catch(() => {});
             }
             return send(res, 200, itemView(store.getItem(profile, itemId), store.listCodes(profile)));
+          }
+          // Looks this product up in the shops it is not in yet (one search page per shop) and returns
+          // the results that may be the same item, same colour first. Nothing is saved: the person picks
+          // one, which is then added as a shop like any other.
+          if (sub === 'search-other-shops' && method === 'POST') {
+            const query = searchQuery(item);
+            if (!query) return send(res, 400, { error: 'This product has no model name to search for (only words like "belt" or "bag").' });
+            const have = new Set(store.sourcesFor(itemId).map((s) => s.shop));
+            const shops = SEARCHABLE_SHOPS.filter((s) => !have.has(s));
+            const known = new Set(store.sourcesFor(itemId).map((s) => s.url));
+            const out = [];
+            for (const shop of shops) {
+              try {
+                const { html } = await fetchHtml(searchUrl(shop, query), { fetchFn });
+                const sameModel = parseSearchResults(shop, html)
+                  .filter((r) => !known.has(r.url))
+                  .map((r) => ({ ...r, match: sameItemScore(item, r, { ignoreColour: true }), colour_ok: Boolean(sameItemScore(item, r)) }))
+                  .filter((r) => r.match)
+                  .map((r) => ({ ...r, same_colour: Boolean(item.color && r.color && coloursMatch(item.color, r.color)) }))
+                  // The closest matches are kept, then shown cheapest first.
+                  .sort((x, y) => (y.same_colour - x.same_colour) || (y.match.score - x.match.score));
+                const byPrice = (x, y) => (x.price ?? Infinity) - (y.price ?? Infinity);
+                // Possible matches; the same model in a clearly different colour is listed apart.
+                const results = sameModel.filter((r) => r.colour_ok).slice(0, 8).sort(byPrice);
+                const otherColours = sameModel.filter((r) => !r.colour_ok).slice(0, 6).sort(byPrice);
+                out.push({ shop, query, url: searchUrl(shop, query), results, other_colours: otherColours });
+              } catch (e) {
+                const slowDown = e.shopStatus === 429;
+                out.push({ shop, query, url: searchUrl(shop, query), results: [], other_colours: [], error: slowDown ? 'The shop asked the app to slow down. Try again in a few minutes.' : (e.message || 'Could not search') });
+              }
+            }
+            return send(res, 200, { query, shops: out });
           }
           if (sub === 'sources' && parts[3] === 'from-link' && method === 'POST') {
             const b = await readBody(req);

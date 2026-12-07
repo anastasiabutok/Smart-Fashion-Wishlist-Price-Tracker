@@ -25,5 +25,11 @@ Push notifications, wishlist sync, browser extension, automatic scraping, screen
 - Code rules: skipped when expired, minimum order not met, or shop does not match.
 - Worked example: 6,138 CZK with a 22% code (min order 1,499) is 4,787.64 CZK.
 
+## Future MVP: delivery and total cost
+Noted by Nasta on 2026-12-07.
+- Per shop, check whether it delivers to the person's chosen country (setting in the profile, default Czech Republic), and hide or flag shops that do not.
+- Show the total cost, not just the price: delivery fee, and for shops outside the EU (for example the USA) customs duty, import VAT and handling fees. Compare and sort by that total.
+- Until then the "Compare prices" list says that prices do not include delivery or fees.
+
 ## Open risk (verify first)
 Whether the same item can be matched reliably across shops, and whether public shop pages can be read at all. Matching needs brand + name + colour; uncertain matches are marked "uncertain" and the user confirms.

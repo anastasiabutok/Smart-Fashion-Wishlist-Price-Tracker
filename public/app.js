@@ -69,14 +69,16 @@ async function itemsView() {
   view.innerHTML = banner + items.map((i) => {
     const b = i.best;
     const img = imgUrl(i.image_url);
-    return `<a class="card item" href="#/item/${i.id}" style="text-decoration:none;color:inherit">
+    return `<div class="card item">
+      <a href="#/item/${i.id}" class="item-link">
       ${img ? `<img class="thumb" src="${esc(img)}" alt="" loading="lazy">` : '<div class="thumb"></div>'}
       <div class="grow">
         <div class="name">${esc(i.name)}</div>
         <div class="mute">${esc([i.brand, i.color].filter(Boolean).join(' · '))}</div>
         <div class="price">${b ? money(b.final, b.currency) : '–'}${i.at_target ? '<span class="badge good">at target</span>' : ''}</div>
-        <div class="mute">${b ? `cheapest at ${esc(b.shop)}` : 'no prices yet'}</div>
-      </div></a>`;
+        <div class="mute">${b ? `cheapest at ${esc(b.shop)}` : 'no prices yet'}${i.sources.length > 1 ? ` · ${i.sources.length} shops` : ''}</div>
+      </div></a>
+      <a class="compare-btn" href="#/compare/${i.id}">Compare prices</a></div>`;
   }).join('');
 }
 
@@ -133,7 +135,9 @@ async function itemView(id) {
     <div class="card"><h2 style="margin-top:0">Price trend</h2>${trendSvg(i.history)}</div>
     <div class="card">
       <h2 style="margin-top:0">Find it in other shops</h2>
-      <p class="muted">Open a search, find the same item, paste its link here. The price is read and added.</p>
+      <button id="compare" type="button" class="primary">Compare prices in all shops</button>
+      <div id="compare-box"></div>
+      <p class="muted">Or open a search, find the same item, paste its link here. The price is read and added.</p>
       <div>${otherShops.map((s) => `<a class="badge" target="_blank" rel="noopener" href="${esc(`https://www.google.com/search?q=${encodeURIComponent([i.brand, i.name, i.color].filter(Boolean).join(' '))}+site:${s.domain}`)}">${esc(s.name)}</a>`).join(' ')}</div>
       <div style="display:grid;grid-template-columns:1fr auto;gap:10px;margin-top:10px"><input id="from-link" inputmode="url" placeholder="https://… link from another shop"><button id="from-link-btn" type="button">Add</button></div>
       <p id="from-link-msg" class="muted"></p>
@@ -156,6 +160,13 @@ async function itemView(id) {
       </form>
       <button class="link" data-act="del-item">Delete item</button>
     </div>`;
+
+  const compareBtn = view.querySelector('#compare');
+  compareBtn.onclick = async () => {
+    compareBtn.disabled = true;
+    await compareInto(view.querySelector('#compare-box'), i, () => itemView(id));
+    compareBtn.disabled = false;
+  };
 
   view.querySelector('#from-link-btn').onclick = async () => {
     const msg = view.querySelector('#from-link-msg');
@@ -315,6 +326,62 @@ async function codesView() {
   };
 }
 
+// All shops that have this item, cheapest first: the shops already saved on it, plus what a search of
+// the other shops finds (one search page per shop). Same model in another colour is listed apart.
+async function compareInto(box, i, onAdded) {
+  box.innerHTML = '<p class="muted">Searching the other shops…</p>';
+  let r;
+  try {
+    r = await api('POST', `/items/${i.id}/search-other-shops`);
+  } catch (err) {
+    r = { shops: [], note: err.message }; // e.g. no model name to search for: still show the saved shops
+  }
+  const saved = i.sources.filter((s) => s.price != null).map((s) => ({ shop: s.shop, url: s.url, name: i.name, brand: i.brand, color: i.color, price: s.final ?? s.price, image_url: i.image_url, saved: true }));
+  const found = r.shops.flatMap((s) => s.results);
+  const others = r.shops.flatMap((s) => s.other_colours ?? []).sort((x, y) => (x.price ?? Infinity) - (y.price ?? Infinity));
+  const list = [...saved, ...found].sort((x, y) => (x.price ?? Infinity) - (y.price ?? Infinity));
+  const addable = [];
+  const row = (x, n) => {
+    const img = imgUrl(x.image_url); // the app's own photo copies, or a shop's https photo
+    if (!x.saved) addable.push(x);
+    return `<div class="row${n === 0 ? ' best' : ''}">
+      ${img ? `<img class="thumb small" src="${esc(img)}" alt="" loading="lazy">` : ''}
+      <div class="grow"><div class="name">${esc(x.shop)}${n === 0 ? '<span class="badge good">cheapest</span>' : ''}</div>
+        <a href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener" class="mute" style="color:inherit">${esc(x.name)}</a>
+        <div class="mute">${esc(x.color || '')}${x.saved ? '<span class="badge">in your list</span>' : ''}${x.same_colour ? '<span class="badge good">same colour</span>' : ''}</div></div>
+      <div style="text-align:right"><div class="price">${money(x.price)}</div>
+        ${x.saved ? '' : `<button class="link" type="button" data-add="${addable.length - 1}">add to item</button>`}</div></div>`;
+  };
+  const notes = [
+    ...r.shops.filter((s) => s.error).map((s) => `${s.shop}: ${s.error}`),
+    ...r.shops.filter((s) => !s.error && !s.results.length).map((s) => `${s.shop}: no match in this colour for “${s.query}”.`),
+    ...(r.note ? [r.note] : []),
+  ];
+  box.innerHTML = `<h2>Prices, cheapest first</h2>${list.map(row).join('') || '<p class="muted">No prices found.</p>'}`
+    + (others.length ? `<h2>Same model, other colours</h2>${others.map((x) => row(x, -1)).join('')}` : '')
+    + notes.map((t) => `<p class="muted">${esc(t)}</p>`).join('')
+    + (r.shops.length ? `<p class="muted">Searched: ${r.shops.map((s) => `<a href="${esc(safeUrl(s.url))}" target="_blank" rel="noopener">${esc(s.shop)}</a>`).join(', ')}. Prices do not include delivery or fees.</p>` : '');
+  box.onclick = async (e) => {
+    const b = e.target.closest('button[data-add]');
+    if (!b) return;
+    const x = addable[Number(b.dataset.add)];
+    b.disabled = true;
+    await api('POST', `/items/${i.id}/sources`, { shop: x.shop, price: x.price, url: x.url });
+    onAdded();
+  };
+}
+
+async function compareView(id) {
+  titleEl.textContent = 'Compare prices';
+  const i = await api('GET', `/items/${id}`);
+  const img = imgUrl(i.image_url);
+  view.innerHTML = `<a class="card item" href="#/item/${i.id}" style="text-decoration:none;color:inherit">
+      ${img ? `<img class="thumb" src="${esc(img)}" alt="">` : '<div class="thumb"></div>'}
+      <div class="grow"><div class="name">${esc(i.name)}</div><div class="mute">${esc([i.brand, i.color].filter(Boolean).join(' · '))}</div></div></a>
+    <div class="card" id="compare-box"></div>`;
+  await compareInto(view.querySelector('#compare-box'), i, () => compareView(id));
+}
+
 // Pairs the app thinks may be the same item at two shops. "Same item" combines them into one product
 // with both shops' prices; "Not the same" hides the pair for good.
 async function matchesView() {
@@ -363,7 +430,7 @@ async function matchesView() {
 // --- router ---------------------------------------------------------------
 async function route() {
   const [, page, id] = (location.hash || '#/items').split('/');
-  document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.nav === (page === 'item' || page === 'matches' ? 'items' : page)));
+  document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.nav === (['item', 'matches', 'compare'].includes(page) ? 'items' : page)));
   profileBtn.textContent = profile();
   view.onclick = null;
   try {
@@ -372,6 +439,7 @@ async function route() {
     else if (page === 'import') importView();
     else if (page === 'codes') await codesView();
     else if (page === 'matches') await matchesView();
+    else if (page === 'compare') await compareView(id);
     else await itemsView();
   } catch (e) {
     view.innerHTML = `<p class="empty">${esc(e.message)}</p>`;

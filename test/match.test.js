@@ -71,3 +71,8 @@ test('"Not the same" hides a pair for good', async (t) => {
   assert.equal((await call('POST', 'matches/dismiss', { a: a.id, b: 9999 })).status, 404);
   assert.equal((await call('GET', 'items')).json.length, 2, 'nothing is deleted');
 });
+
+test('a different model number is a different item', () => {
+  const b26 = { id: 11, brand: 'Coach', name: 'Baguette kabelka dámská kožená Brooklyn Shoulder Bag 26', color: 'černá', shops: ['Answear'] };
+  assert.deepEqual(suggestMatches([brooklynZ, b26]), []);
+});

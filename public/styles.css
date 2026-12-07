@@ -36,6 +36,10 @@ button.link { border:0; background:none; color:var(--mute); text-decoration:unde
 .photo-btn { display:block; text-align:center; padding:10px; margin-bottom:12px; border:1px dashed var(--line); border-radius:10px; color:var(--mute); cursor:pointer; }
 .muted { color:#777; font-size:.9em; margin:6px 0; }
 #fill { white-space:nowrap; }
+.item { flex-wrap:wrap; }
+.item-link { display:flex; gap:12px; flex:1; min-width:0; text-decoration:none; color:inherit; }
+.compare-btn { flex-basis:100%; text-align:center; padding:10px; border:1px solid var(--line); border-radius:10px; color:var(--fg); text-decoration:none; font-weight:600; font-size:14px; }
+.thumb.small { width:44px; height:56px; }
 .banner { display:block; text-decoration:none; color:inherit; border-color:var(--warn); }
 .side { display:block; min-width:0; }
 .side-img { width:100%; aspect-ratio:3/4; object-fit:cover; border-radius:10px; background:var(--line); margin-bottom:6px; }

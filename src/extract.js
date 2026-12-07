@@ -204,6 +204,12 @@ async function safeGet(rawUrl, { maxBytes, accept, timeoutMs = 10000 }, fetchFn 
   throw Object.assign(new Error('Too many redirects'), { status: 502 });
 }
 
+// A public page's HTML (for example a shop's search results), with the same protections as above.
+export async function fetchHtml(rawUrl, { fetchFn } = {}) {
+  const { buf, url } = await safeGet(new URL(rawUrl).href, { maxBytes: 3 * 1024 * 1024, accept: 'text/html' }, fetchFn);
+  return { html: buf.toString('utf8'), url };
+}
+
 export async function extractFromUrl(rawUrl, { fetchFn, ratesFn = czkRates } = {}) {
   let u;
   try { u = new URL(rawUrl); } catch { throw Object.assign(new Error('That does not look like a link'), { status: 400 }); }
@@ -291,6 +297,13 @@ export function coloursDiffer(a, b) {
   if ([...tokens(a)].some((t) => tb.has(t))) return false;
   const fa = colourFamilies(a), fb = colourFamilies(b);
   return fa.size > 0 && fb.size > 0 && ![...fa].some((f) => fb.has(f));
+}
+// Clearly the same colour: a shared word, or the same colour family ("hnědá" and "warm brown").
+export function coloursMatch(a, b) {
+  const tb = tokens(b);
+  if ([...tokens(a)].some((t) => tb.has(t))) return true;
+  const fb = colourFamilies(b);
+  return [...colourFamilies(a)].some((f) => fb.has(f));
 }
 
 // Returns { uncertain, reasons }. Different shops word names differently, so we only

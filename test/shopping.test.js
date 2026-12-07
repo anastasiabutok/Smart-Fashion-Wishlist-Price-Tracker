@@ -181,3 +181,48 @@ test('a vague Google product is opened: its shops\' own titles confirm the model
   assert.equal(asked.filter((u) => u.includes('serpapi.com')).length, before);
   assert.deepEqual(again.results.map((x) => x.shop), ['Farfetch', 'Federico.cz']);
 });
+
+test('a Google result that only links to Google\'s page opens the shop\'s own page via /go, looked up once', async (t) => {
+  const asked = [];
+  const search = { shopping_results: [
+    { title: 'Kožená kabelka Coach Brooklyn Shoulder Bag 39 hnědá', source: 'StyleMe', price: '9 000 Kč', extracted_price: 9000, product_link: 'https://www.google.cz/search?ibp=oshop&q=x&prds=catalogid:1', immersive_product_page_token: 'tok-go' },
+  ] };
+  const page = { product_results: { stores: [
+    { name: 'Other Shop', link: 'https://other.test/p', title: 'Coach Brooklyn 39', price: '9 500 Kč', extracted_price: 9500 },
+    { name: 'StyleMe', link: 'https://styleme.test/coach-brooklyn-39', title: 'Coach Brooklyn 39', price: '9 000 Kč', extracted_price: 9000 },
+  ] } };
+  const before = process.env.SERPAPI_KEY;
+  process.env.SERPAPI_KEY = 'test-key';
+  t.after(() => { if (before === undefined) delete process.env.SERPAPI_KEY; else process.env.SERPAPI_KEY = before; });
+  const server = http.createServer(createApp(createStore(openDb(':memory:')), { uploadDir: mkdtempSync(join(tmpdir(), 'shop-')), ratesFn: async () => ({ EUR: 25 }), fetchFn: async (u) => {
+    const url = String(u);
+    asked.push(url);
+    if (url.includes('engine=google_shopping')) return new Response(JSON.stringify(search), { status: 200 });
+    if (url.includes('engine=google_immersive_product')) return new Response(JSON.stringify(page), { status: 200 });
+    return new Response('<html></html>', { status: 200 });
+  } }));
+  await new Promise((r) => server.listen(0, r));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = (method, path, body) => fetch(`${base}/api/${path}`, { method, headers: { 'content-type': 'application/json', 'x-profile': 'nasta' }, body: body ? JSON.stringify(body) : undefined }).then((r) => r.json());
+  const item = await call('POST', 'items', brooklyn);
+  const google = (await call('POST', `items/${item.id}/search-other-shops`)).shops.find((s) => s.shop === 'Google Shopping');
+  const row = google.results[0];
+  assert.equal(row.go, 'tok-go');
+  const immersive = () => asked.filter((u) => u.includes('google_immersive_product')).length;
+  const searchesBefore = immersive();
+  const go = (q) => fetch(`${base}/go?${new URLSearchParams(q)}`, { redirect: 'manual' });
+  const first = await go({ t: 'tok-go', shop: 'StyleMe', q: row.name });
+  assert.equal(first.status, 302);
+  assert.equal(first.headers.get('location'), 'https://styleme.test/coach-brooklyn-39', 'the shop\'s own page');
+  await go({ t: 'tok-go', shop: 'StyleMe', q: row.name });
+  assert.equal(immersive() - searchesBefore, 1, 'looked up once, then remembered');
+  // "add to item" saves the shop's own link (already looked up, so no new search).
+  const added = await call('POST', `items/${item.id}/sources`, { shop: row.shop, price: row.price, url: row.url, go: row.go, name: row.name });
+  assert.ok(added.sources.some((x) => x.url === 'https://styleme.test/coach-brooklyn-39'));
+  assert.equal(immersive() - searchesBefore, 1);
+  // A token the app never handed out is not looked up: a Google search for the shop and product instead.
+  const other = await go({ t: 'made-up', shop: 'StyleMe', q: 'Coach Brooklyn' });
+  assert.match(other.headers.get('location'), /^https:\/\/www\.google\.com\/search\?q=StyleMe\+Coach\+Brooklyn/);
+  assert.equal(immersive() - searchesBefore, 1);
+});

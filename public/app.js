@@ -566,6 +566,9 @@ function lystLinks(i) {
 
 // All shops that have this item, cheapest first: the shops already saved on it, plus what a search of
 // the other shops finds (one search page per shop). Same model in another colour is listed apart.
+// A Google Shopping result without the shop's own link goes through the app, which finds the shop's page.
+const shopLink = (x) => (x.go ? `/go?${new URLSearchParams({ t: x.go, shop: x.shop ?? '', q: x.name ?? '' })}` : safeUrl(x.url));
+
 // Why a result of the same model line is only "similar".
 const VARIANT_LABEL = { size: 'other size', material: 'other material', style: 'other style', unnamed: 'bag type not named' };
 
@@ -608,7 +611,7 @@ async function compareInto(box, i, onAdded) {
     return `<div class="row${best ? ' best' : ''}${isGone(x) ? ' gone' : ''}">
       ${img ? `<img class="thumb small" src="${esc(img)}" alt="" loading="lazy">` : ''}
       <div class="grow"><div class="name">${esc(x.shop)}${best ? '<span class="badge good">cheapest</span>' : ''}${stockBadge(x.availability)}</div>
-        <a href="${esc(x.mine ? `#/item/${x.item_id}` : safeUrl(x.url))}" ${x.mine ? '' : 'target="_blank" rel="noopener"'} class="mute" style="color:inherit">${esc(x.name)}</a>
+        <a href="${esc(x.mine ? `#/item/${x.item_id}` : shopLink(x))}" ${x.mine ? '' : 'target="_blank" rel="noopener"'} class="mute" style="color:inherit">${esc(x.name)}</a>
         <div class="mute">${esc(x.color || '')}${x.saved ? '<span class="badge">this product</span>' : ''}${x.mine ? '<span class="badge">in your list</span>' : ''}${x.same_colour ? '<span class="badge good">same colour</span>' : ''}${!x.saved && !x.mine && i.color && !x.color ? '<span class="badge">colour not stated</span>' : ''}${(x.match?.variant ?? []).map((v) => `<span class="badge">${esc(VARIANT_LABEL[v] ?? v)}</span>`).join('')}${x.via ? ` <span>via ${esc(x.via)}</span>` : ''}</div></div>
       <div style="text-align:right">${priceCell(x)}${action}</div></div>`;
   };
@@ -646,7 +649,7 @@ async function compareInto(box, i, onAdded) {
     if (!b) return;
     const x = addable[Number(b.dataset.add)];
     b.disabled = true;
-    await api('POST', `/items/${i.id}/sources`, { shop: x.shop, price: x.price, url: x.url });
+    await api('POST', `/items/${i.id}/sources`, { shop: x.shop, price: x.price, url: x.url, go: x.go, name: x.name });
     onAdded();
   };
 }

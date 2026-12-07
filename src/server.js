@@ -138,9 +138,36 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
     };
   };
 
+  // Google Shopping results often come without the shop's own link, only Google's product page (which
+  // may say "Podrobnosti o tomto produktu nejsou k dispozici"). Their Google product token is kept here,
+  // and /go looks up the shop's direct link on Google's page for that product when you click it: one
+  // search, only on click, remembered. Only tokens from the app's own results are looked up.
+  const shopTokens = new Map();     // token -> time it was handed out
+  const resolvedStores = new Map(); // token -> [{ shop, url }]
+  const isGoogleLink = (u) => { try { return /(^|\.)google\.[a-z.]+$/.test(new URL(u).hostname); } catch { return false; } };
+  const goTarget = async (token, shop, name) => {
+    const fallback = `https://www.google.com/search?${new URLSearchParams({ q: [shop, name].filter(Boolean).join(' ') })}`;
+    if (!token || !shopTokens.has(token) || !hasShoppingKey()) return fallback;
+    try {
+      if (!resolvedStores.has(token)) resolvedStores.set(token, (await productStores(token, { fetchFn, ratesFn })).map(({ shop: sh, url: u }) => ({ shop: sh, url: u })));
+      const stores = resolvedStores.get(token).filter((x) => /^https?:\/\//.test(x.url) && !isGoogleLink(x.url));
+      const low = (x) => String(x ?? '').toLowerCase();
+      const hit = stores.find((x) => low(x.shop) === low(shop)) ?? stores.find((x) => low(x.shop).includes(low(shop)) || low(shop).includes(low(x.shop)));
+      return hit?.url ?? fallback;
+    } catch {
+      return fallback;
+    }
+  };
+
   return async (req, res) => {
     try {
       const url = new URL(req.url, 'http://x');
+      if (url.pathname === '/go' && req.method === 'GET') {
+        const p = url.searchParams;
+        const to = await goTarget(p.get('t'), String(p.get('shop') ?? '').slice(0, 100), String(p.get('q') ?? '').slice(0, 300));
+        res.writeHead(302, { location: to, 'cache-control': 'no-store' });
+        return res.end();
+      }
       if (url.pathname.startsWith('/api/')) {
         // Profiles are a convenience, not security: anyone who knows the name sees that profile.
         const profile = String(req.headers['x-profile'] || '').trim().toLowerCase();
@@ -506,7 +533,12 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
                       }
                       ranked = rank(found);
                     }
-                    const clean = ({ scoreAs, groupMatch, token, multiple, ...r }) => r;
+                    // A result that only links to Google's page keeps its product token for /go.
+                    const clean = ({ scoreAs, groupMatch, token, multiple, ...r }) => {
+                      if (!token || !isGoogleLink(r.url)) return r;
+                      shopTokens.set(token, Date.now());
+                      return { ...r, go: token };
+                    };
                     // One line per shop and price: Google often lists the same offer twice.
                     const seen = new Set();
                     const unique = ranked.filter((r) => { const k = `${r.shop}|${r.price}`; if (seen.has(k)) return false; seen.add(k); return true; }).map(clean);
@@ -550,7 +582,14 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
           if (sub === 'sources' && method === 'POST') {
             const b = await readBody(req);
             if (!b.shop) return send(res, 400, { error: 'shop is required' });
-            store.addSource(itemId, { ...b, shop_type: shopType(b.shop) });
+            // A Google result added from Compare prices: save the shop's own link, not Google's page.
+            let link = b.url;
+            if (b.go && shopTokens.has(String(b.go)) && isGoogleLink(link)) {
+              const to = await goTarget(String(b.go), String(b.shop), String(b.name ?? ''));
+              if (!isGoogleLink(to)) link = to;
+            }
+            const { go, name, ...source } = b;
+            store.addSource(itemId, { ...source, url: link, shop_type: shopType(b.shop) });
             await checkTargets(profile, [itemId], appUrlOf(req));
             return send(res, 201, itemView(store.getItem(profile, itemId), store.listCodes(profile)));
           }

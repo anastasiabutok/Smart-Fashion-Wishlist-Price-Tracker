@@ -1,3 +1,4 @@
+import { deliveredCost, shopInfo } from './delivery.js';
 const SHOPS = ['Zalando', 'Zalando Lounge', 'Answear', 'AboutYou', 'BestSecret', 'Farfetch', 'Mytheresa', 'Net-a-Porter', 'SSENSE', 'Shopbop', 'LuisaViaRoma', 'Other'];
 const view = document.getElementById('view');
 const titleEl = document.getElementById('title');
@@ -463,6 +464,67 @@ function importView() {
   };
 }
 
+// Delivery to the Czech Republic per shop. The app knows a few shops from their own delivery pages;
+// anything you enter here is used instead, and Compare prices sorts by the delivered total.
+async function deliveryView() {
+  titleEl.textContent = 'Delivery to CZ';
+  const [dl, items] = await Promise.all([api('GET', '/delivery'), api('GET', '/items')]);
+  const used = new Set(items.flatMap((i) => (i.sources ?? []).map((s) => s.shop)));
+  const shops = [...new Set([...Object.keys(dl.known), ...Object.keys(dl.overrides), ...used])].filter((s) => s && s !== 'Other').sort((a, b) => a.localeCompare(b));
+  const describe = (shop) => {
+    const x = shopInfo(shop, dl.overrides, dl.known);
+    const eur = (v) => (v == null ? null : Math.round(v * (dl.eur_rate ?? 25)));
+    const fee = x.fee ?? eur(x.fee_eur);
+    const free = x.free_over ?? eur(x.free_over_eur);
+    return [
+      x.ships === false ? 'does not deliver to CZ' : null,
+      fee != null ? `delivery ${money(fee)}` : 'delivery fee unknown',
+      free != null ? `free over ${money(free)}` : null,
+      x.region === 'eu' ? 'from the EU, no customs' : x.region === 'non_eu' ? 'from outside the EU' : 'origin unknown',
+      x.duties === 'included' ? 'duties included' : x.duties === 'checkout' ? 'customs charged at checkout' : null,
+    ].filter(Boolean).join(' · ');
+  };
+  const opt = (v, cur, label) => `<option value="${v}"${v === (cur ?? '') ? ' selected' : ''}>${label}</option>`;
+  const form = (shop) => {
+    const x = shopInfo(shop, dl.overrides, dl.known);
+    const eur = (v) => (v == null ? '' : Math.round(v * (dl.eur_rate ?? 25)));
+    return `<form class="edit-delivery" data-shop="${esc(shop)}" hidden>
+      <div class="two"><div><label>Delivers to CZ</label><select name="ships">${opt('', x.ships == null ? '' : String(x.ships), 'not known')}${opt('true', x.ships == null ? '' : String(x.ships), 'yes')}${opt('false', x.ships == null ? '' : String(x.ships), 'no')}</select></div>
+      <div><label>Ships from</label><select name="region">${opt('', x.region, 'not known')}${opt('eu', x.region, 'the EU')}${opt('non_eu', x.region, 'outside the EU')}</select></div></div>
+      <div class="two"><div><label>Delivery fee (Kč)</label><input name="fee" inputmode="decimal" value="${esc(x.fee ?? eur(x.fee_eur))}" placeholder="99"></div>
+      <div><label>Free delivery over (Kč)</label><input name="free_over" inputmode="decimal" value="${esc(x.free_over ?? eur(x.free_over_eur))}" placeholder="1500"></div></div>
+      <label>Customs (outside the EU)</label><select name="duties">${opt('', x.duties, 'paid to the courier on delivery')}${opt('checkout', x.duties, 'charged by the shop at checkout')}${opt('included', x.duties, 'included in the price')}</select>
+      <button class="primary">Save</button> ${dl.overrides[shop] ? '<button class="link" type="button" data-reset>use the app\'s details</button>' : ''}
+    </form>`;
+  };
+  const c = dl.customs;
+  view.innerHTML = `<div class="card"><p class="muted">Compare prices sorts by the price delivered to the Czech Republic. Shops outside the EU: since 1 July 2026 parcels up to €150 pay a flat €${c.flat_duty_eur} duty per item, above that about ${Math.round(c.duty_rate * 100)} % for clothing; then ${Math.round(c.vat_rate * 100)} % Czech VAT on price, delivery and duty, and the courier charges about ${money(c.clearance_fee)} for clearing it. These are estimates.</p></div>
+    ${shops.map((s) => { const x = shopInfo(s, dl.overrides, dl.known); return `<div class="card"><div class="row" style="border:0;padding:0"><div class="grow"><div class="name">${esc(s)}${dl.overrides[s] ? '<span class="badge">your details</span>' : ''}</div>
+      <div class="mute">${esc(describe(s))}</div>${x.note && !dl.overrides[s] ? `<div class="mute small">${esc(x.note)}${x.source ? ` <a href="${esc(safeUrl(x.source))}" target="_blank" rel="noopener">shop's page</a>` : ''}</div>` : ''}</div>
+      <button class="link" type="button" data-edit="${esc(s)}">edit</button></div>${form(s)}</div>`; }).join('')}
+    <form id="new-shop" class="card"><label>Another shop</label><div class="two"><input name="shop" placeholder="Shop name as shown in Compare prices" required><button class="primary">Add</button></div></form>`;
+  view.onclick = async (e) => {
+    const ed = e.target.closest('button[data-edit]');
+    if (ed) { const f = [...view.querySelectorAll('form.edit-delivery')].find((x) => x.dataset.shop === ed.dataset.edit); f.hidden = !f.hidden; return; }
+    const reset = e.target.closest('button[data-reset]');
+    if (reset) { await api('DELETE', `/delivery/${encodeURIComponent(reset.closest('form').dataset.shop)}`); deliveryView(); }
+  };
+  view.onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    if (e.target.id === 'new-shop') {
+      const shop = String(f.get('shop')).trim();
+      await api('PUT', `/delivery/${encodeURIComponent(shop)}`, { ships: true });
+      return deliveryView();
+    }
+    const ships = f.get('ships') === '' ? null : f.get('ships') === 'true';
+    try {
+      await api('PUT', `/delivery/${encodeURIComponent(e.target.dataset.shop)}`, { ships, region: f.get('region') || null, fee: f.get('fee'), free_over: f.get('free_over'), duties: f.get('duties') || null });
+      deliveryView();
+    } catch (err) { alert(err.message); }
+  };
+}
+
 async function codesView() {
   titleEl.textContent = 'Discount codes';
   const codes = await api('GET', '/codes');
@@ -504,6 +566,9 @@ function lystLinks(i) {
 
 // All shops that have this item, cheapest first: the shops already saved on it, plus what a search of
 // the other shops finds (one search page per shop). Same model in another colour is listed apart.
+// Why a result of the same model line is only "similar".
+const VARIANT_LABEL = { size: 'other size', material: 'other material', style: 'other style', unnamed: 'bag type not named' };
+
 async function compareInto(box, i, onAdded) {
   box.innerHTML = '<p class="muted">Searching the other shops…</p>';
   let r;
@@ -512,18 +577,26 @@ async function compareInto(box, i, onAdded) {
   } catch (err) {
     r = { shops: [], note: err.message }; // e.g. no model name to search for: still show the saved shops
   }
+  // Delivery to the Czech Republic: each row's total with the shop's delivery fee and, from outside the
+  // EU, customs and VAT (estimate). Without it (older server) rows simply show their price.
+  const dl = await api('GET', '/delivery').catch(() => null);
+  const costOf = (x) => (dl ? deliveredCost(x, dl.overrides, dl.eur_rate ?? 25, dl.known) : null);
+  const totalOf = (x) => x.cost?.total ?? (x.cost?.ships === false ? Infinity : x.price ?? Infinity);
   const saved = i.sources.filter((s) => s.price != null).map((s) => ({ shop: s.shop, url: s.url, name: i.name, brand: i.brand, color: i.color, price: s.final ?? s.price, image_url: i.image_url, saved: true, availability: s.availability }));
   // Your other products that look like this item at another shop (for example on the other wishlist).
   const inApp = (r.in_app ?? []).map((x) => ({ ...x, mine: true }));
   const inAppUrls = new Set(inApp.map((x) => x.url));
   const found = r.shops.flatMap((s) => s.results).filter((x) => !inAppUrls.has(x.url));
-  const others = r.shops.flatMap((s) => s.other_colours ?? []).filter((x) => !inAppUrls.has(x.url)).sort((x, y) => (x.price ?? Infinity) - (y.price ?? Infinity));
+  const others = r.shops.flatMap((s) => s.other_colours ?? []).filter((x) => !inAppUrls.has(x.url));
   // When a shop's result carries the product's style code, the rest of the model line is only similar.
-  const similar = r.shops.flatMap((s) => s.similar ?? []).filter((x) => !inAppUrls.has(x.url)).sort((x, y) => (x.price ?? Infinity) - (y.price ?? Infinity));
+  const similar = r.shops.flatMap((s) => s.similar ?? []).filter((x) => !inAppUrls.has(x.url));
   // Cheapest first, but shops showing the item sold out go below the ones you can buy from.
   const isGone = (x) => x.availability === 'sold_out';
-  const list = [...saved, ...inApp, ...found].sort((x, y) => (isGone(x) - isGone(y)) || ((x.price ?? Infinity) - (y.price ?? Infinity)));
-  const cheapestRow = list.find((x) => !isGone(x) && x.price != null);
+  // Shops that do not deliver here go last, like sold-out ones.
+  const cannot = (x) => isGone(x) || x.cost?.ships === false;
+  for (const x of [...saved, ...inApp, ...found, ...others, ...similar]) x.cost = costOf(x);
+  const list = [...saved, ...inApp, ...found].sort((x, y) => (cannot(x) - cannot(y)) || (totalOf(x) - totalOf(y)));
+  const cheapestRow = list.find((x) => !cannot(x) && x.price != null);
   const addable = [];
   const row = (x) => {
     const img = imgUrl(x.image_url); // the app's own photo copies, or a shop's https photo
@@ -536,9 +609,25 @@ async function compareInto(box, i, onAdded) {
       ${img ? `<img class="thumb small" src="${esc(img)}" alt="" loading="lazy">` : ''}
       <div class="grow"><div class="name">${esc(x.shop)}${best ? '<span class="badge good">cheapest</span>' : ''}${stockBadge(x.availability)}</div>
         <a href="${esc(x.mine ? `#/item/${x.item_id}` : safeUrl(x.url))}" ${x.mine ? '' : 'target="_blank" rel="noopener"'} class="mute" style="color:inherit">${esc(x.name)}</a>
-        <div class="mute">${esc(x.color || '')}${x.saved ? '<span class="badge">this product</span>' : ''}${x.mine ? '<span class="badge">in your list</span>' : ''}${x.same_colour ? '<span class="badge good">same colour</span>' : ''}${x.via ? ` <span>via ${esc(x.via)}</span>` : ''}</div></div>
-      <div style="text-align:right"><div class="price">${money(x.price)}</div>${x.foreign_price != null ? `<div class="mute">from ${money(x.foreign_price, x.foreign_currency)}</div>` : ''}${x.delivery != null ? `<div class="mute">${x.delivery ? `+ ${money(x.delivery)} delivery` : 'free delivery'}</div>` : ''}${action}</div></div>`;
+        <div class="mute">${esc(x.color || '')}${x.saved ? '<span class="badge">this product</span>' : ''}${x.mine ? '<span class="badge">in your list</span>' : ''}${x.same_colour ? '<span class="badge good">same colour</span>' : ''}${!x.saved && !x.mine && i.color && !x.color ? '<span class="badge">colour not stated</span>' : ''}${(x.match?.variant ?? []).map((v) => `<span class="badge">${esc(VARIANT_LABEL[v] ?? v)}</span>`).join('')}${x.via ? ` <span>via ${esc(x.via)}</span>` : ''}</div></div>
+      <div style="text-align:right">${priceCell(x)}${action}</div></div>`;
   };
+  // Big number: delivered to the Czech Republic. Under it: how it adds up, or what is not known.
+  function priceCell(x) {
+    const c = x.cost;
+    const from = x.foreign_price != null ? `<div class="mute">from ${money(x.foreign_price, x.foreign_currency)}</div>` : '';
+    if (!c) return `<div class="price">${money(x.price)}</div>${from}`;
+    if (c.ships === false) return `<div class="price">${money(x.price)}</div><div class="mute warn-text">does not deliver to CZ</div>`;
+    // Only what comes on top of the price: "incl. 49 CZK delivery", "+ delivery ?", "incl. ~2 100 CZK customs & VAT".
+    const r0 = (n) => money(Math.round(n));
+    const parts = [];
+    if (c.fee == null) parts.push('<b>+ delivery ?</b>');
+    else if (c.fee === 0) parts.push('free delivery');
+    else parts.push(`incl. ${r0(c.fee)} delivery`);
+    if (c.customs) parts.push(`${c.fee == null ? 'incl.' : ''} ~${r0(c.customs)} customs & VAT`.trim());
+    const title = [...c.notes, c.shop_note].filter(Boolean).join(' ');
+    return `<div class="price" title="${esc(title)}">${r0(c.total)}</div><div class="mute small">${parts.join(', ')}</div>${from}`;
+  }
   const notes = [
     ...r.shops.filter((s) => s.error).map((s) => `${s.shop}: ${s.error}`),
     ...r.shops.filter((s) => !s.error && !s.results.length).map((s) => `${s.shop}: no exact match for “${s.query}”${s.similar?.length ? ', similar products below' : ''}${s.other_colours?.length ? ', other colours below' : ''}.`),
@@ -546,10 +635,12 @@ async function compareInto(box, i, onAdded) {
     ...(r.google_shopping === false ? ['More shops (Farfetch, Mytheresa and others via Google Shopping) appear here once a SerpApi key is added to the app.'] : []),
   ];
   box.innerHTML = `<h2>Prices, cheapest first</h2>${list.map(row).join('') || '<p class="muted">No prices found.</p>'}`
-    + (similar.length ? `<h2>Similar, check the photo</h2><p class="muted">Same brand and kind of product, but not named exactly the same, so it may be a different model.</p>${similar.map((x) => row(x, -1)).join('')}` : '')
+    + (similar.sort((x, y) => (!x.match?.variant - !y.match?.variant) || (totalOf(x) - totalOf(y))), others.sort((x, y) => totalOf(x) - totalOf(y)), '')
+    + (similar.length ? `<h2>Similar, check the photo</h2><p class="muted">First the same model in another size, material or style, then other products of the brand of the same kind. Check the photo.</p>${similar.map((x) => row(x, -1)).join('')}` : '')
     + (others.length ? `<h2>Same model, other colours</h2>${others.map((x) => row(x, -1)).join('')}` : '')
     + notes.map((t) => `<p class="muted">${esc(t)}</p>`).join('')
-    + (r.shops.length ? `<p class="muted">Searched: ${r.shops.map((s) => `<a href="${esc(safeUrl(s.url))}" target="_blank" rel="noopener">${esc(s.shop)}</a>`).join(', ')}. Prices do not include delivery or fees.</p>` : '');
+    + (r.shops.length ? `<p class="muted">Searched: ${r.shops.map((s) => `<a href="${esc(safeUrl(s.url))}" target="_blank" rel="noopener">${esc(s.shop)}</a>`).join(', ')}. </p>` : '')
+    + `<p class="muted">Totals are delivered to the Czech Republic: price + delivery, and for shops outside the EU an estimate of customs, VAT and the courier's fee. “delivery ?” means the fee is not known yet. <a href="#/delivery">Check or correct a shop's delivery</a>.</p>`;
   box.onclick = async (e) => {
     const b = e.target.closest('button[data-add]');
     if (!b) return;
@@ -623,14 +714,16 @@ async function route() {
   document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.nav === (['item', 'matches', 'compare'].includes(page) ? 'items' : page)));
   profileBtn.textContent = profile();
   view.onclick = null;
+  view.onsubmit = null;
   // The Items grid may use a wider screen; other pages stay narrow and readable.
-  const isList = !['item', 'add', 'import', 'codes', 'matches', 'compare'].includes(page);
+  const isList = !['item', 'add', 'import', 'codes', 'matches', 'compare', 'delivery'].includes(page);
   view.classList.toggle('wide', isList);
   try {
     if (page === 'item') await itemView(id);
     else if (page === 'add') addView();
     else if (page === 'import') importView();
     else if (page === 'codes') await codesView();
+    else if (page === 'delivery') await deliveryView();
     else if (page === 'matches') await matchesView();
     else if (page === 'compare') await compareView(id);
     else await itemsView();

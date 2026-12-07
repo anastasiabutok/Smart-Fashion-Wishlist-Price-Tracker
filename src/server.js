@@ -5,10 +5,11 @@ import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb, createStore } from './db.js';
 import { rankSources, atOrBelowTarget, allSoldOut, latestChange, saleOf } from './pricing.js';
-import { extractFromUrl, downloadImage, matchProduct, parsePrice, shopFromHost, fetchHtml, coloursMatch, coloursDiffer } from './extract.js';
+import { extractFromUrl, downloadImage, matchProduct, parsePrice, shopFromHost, fetchHtml, coloursMatch, coloursDiffer, czkRates } from './extract.js';
 import { suggestMatches, pairKey, sameItemScore, searchQueries, typeWord, sameBrandAndType, googleQuery, productCategory } from './match.js';
 import { SEARCHABLE_SHOPS, searchUrl, parseSearchResults } from './search.js';
 import { hasEmailKey, validEmail, targetEmail, sendEmail } from './notify.js';
+import { KNOWN_SHOPS, CUSTOMS, COUNTRY } from '../public/delivery.js';
 import { GOOGLE_SHOPPING, hasShoppingKey, searchGoogleShopping, productStores, shoppingPageUrl } from './shopping.js';
 
 const PUBLIC_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..', 'public');
@@ -208,6 +209,33 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
           }
         }
 
+        // Delivery to the Czech Republic per shop: what the app knows (KNOWN_SHOPS) and what you entered.
+        // The page works out each shop's delivered total from these (public/delivery.js).
+        if (kind === 'delivery') {
+          if (!id && method === 'GET') {
+            const eur = (await (ratesFn ?? czkRates)().catch(() => null))?.EUR ?? null;
+            return send(res, 200, { country: COUNTRY, known: KNOWN_SHOPS, overrides: store.deliveryOverrides(profile), customs: CUSTOMS, eur_rate: eur });
+          }
+          const shop = decodeURIComponent(String(id ?? '')).trim();
+          if (shop && shop.length <= 80 && method === 'PUT') {
+            const b = await readBody(req);
+            const amount = (v) => { if (v === '' || v == null) return null; const n = parsePrice(String(v)); if (n == null || n < 0 || n > 1e6) throw Object.assign(new Error('Enter amounts in Kč, for example 99.'), { status: 400 }); return n; };
+            const data = {};
+            if (b.ships === true || b.ships === false) data.ships = b.ships;
+            const fee = amount(b.fee); if (fee != null) data.fee = fee;
+            const freeOver = amount(b.free_over); if (freeOver != null) data.free_over = freeOver;
+            if (['eu', 'non_eu'].includes(b.region)) data.region = b.region;
+            if (['included', 'checkout', 'on_delivery'].includes(b.duties)) data.duties = b.duties;
+            if (b.note) data.note = String(b.note).slice(0, 300);
+            store.setDelivery(profile, shop, Object.keys(data).length ? data : null);
+            return send(res, 200, { overrides: store.deliveryOverrides(profile) });
+          }
+          if (shop && method === 'DELETE') {
+            store.setDelivery(profile, shop, null);
+            return send(res, 200, { overrides: store.deliveryOverrides(profile) });
+          }
+        }
+
         if (kind === 'matches') {
           const codes = store.listCodes(profile);
           if (!id && method === 'GET') {
@@ -386,18 +414,22 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
             const byPrice = (x, y) => (x.price ?? Infinity) - (y.price ?? Infinity);
             // When some results share the product's style code they are the exact item: only those are
             // listed as matches, and the rest of the model line goes to "similar".
+            // Otherwise the same model in another size, material or style ("Romy Small" for a "Romy
+            // Pebbled Tote") is only similar.
             const exactFirst = (matches, limit) => {
               const exact = matches.filter((r) => r.match.exact);
-              return exact.length
-                ? { results: exact.sort(byPrice), similar: matches.filter((r) => !r.match.exact).slice(0, 8).sort(byPrice) }
-                : { results: matches.slice(0, limit).sort(byPrice), similar: [] };
+              if (exact.length) return { results: exact.sort(byPrice), similar: matches.filter((r) => !r.match.exact).slice(0, 8).sort(byPrice) };
+              const same = matches.filter((r) => !r.match.variant);
+              return { results: same.slice(0, limit).sort(byPrice), similar: matches.filter((r) => r.match.variant).slice(0, 8).sort(byPrice) };
             };
+            const sameVersion = (r) => !r.match?.variant;
             // Products already in the app that look like the same item at another shop (for example
             // the same belt on the other wishlist). Shown in the list; combining is on "Same item?".
             const inApp = store.listItems(profile).filter((o) => o.id !== itemId).flatMap((o) => {
               const src = store.sourcesFor(o.id).filter((s) => !have.has(s.shop));
               const other = { ...o, urls: src.map((s) => s.url) };
-              if (!src.length || !sameItemScore(me, other)) return [];
+              const m = src.length ? sameItemScore(me, other) : null;
+              if (!m || m.variant) return [];
               return src.map((s) => ({ item_id: o.id, shop: s.shop, url: s.url, name: o.name, brand: o.brand, color: o.color, price: s.price, image_url: o.image_url, availability: s.availability, same_colour: Boolean(item.color && o.color && coloursMatch(item.color, o.color)) }));
             }).sort(byPrice);
             const queries = searchQueries(item);
@@ -418,7 +450,7 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
                     // The closest matches are kept, then shown cheapest first.
                     .sort((x, y) => (y.same_colour - x.same_colour) || (y.match.score - x.match.score));
                   // Possible matches; the same model in a clearly different colour is listed apart.
-                  entry = { shop, query, url: searchUrl(shop, query), ...exactFirst(sameModel.filter((r) => r.colour_ok), 8), other_colours: sameModel.filter((r) => !r.colour_ok).slice(0, 6).sort(byPrice) };
+                  entry = { shop, query, url: searchUrl(shop, query), ...exactFirst(sameModel.filter((r) => r.colour_ok), 8), other_colours: sameModel.filter((r) => !r.colour_ok && sameVersion(r)).slice(0, 6).sort(byPrice) };
                   if (sameModel.length) break;
                 } catch (e) {
                   const slowDown = e.shopStatus === 429;
@@ -485,7 +517,7 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
                       .filter((r) => !shown.has(r.url) && sameBrandAndType(me, r.scoreAs))
                       .filter((r) => { const k = `${r.shop}|${r.price}`; if (seen.has(k)) return false; seen.add(k); return true; })
                       .map(clean);
-                    entry = { shop: GOOGLE_SHOPPING, query, url: shoppingPageUrl(query), results: listed.results, similar: [...listed.similar, ...sameKind].sort(byPrice).slice(0, 8), other_colours: unique.filter((r) => !r.colour_ok).slice(0, 6).sort(byPrice) };
+                    entry = { shop: GOOGLE_SHOPPING, query, url: shoppingPageUrl(query), results: listed.results, similar: [...listed.similar, ...sameKind.sort(byPrice)].slice(0, 12), other_colours: unique.filter((r) => !r.colour_ok && sameVersion(r)).slice(0, 6).sort(byPrice) };
                     if (unique.length || sameKind.length) break;
                   } catch (e) {
                     entry = { ...entry, error: e.message || 'Could not search' };
@@ -578,7 +610,8 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
       if (!file.startsWith(PUBLIC_DIR)) return send(res, 403, { error: 'forbidden' });
       try {
         const data = await readFile(file);
-        res.writeHead(200, { 'content-type': MIME[extname(file)] || 'application/octet-stream' });
+        // no-cache: the browser may keep a copy but asks every time, so an app update shows at once.
+        res.writeHead(200, { 'content-type': MIME[extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache' });
         res.end(data);
       } catch {
         send(res, 404, { error: 'not found' });

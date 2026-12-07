@@ -117,6 +117,36 @@ const styleCodes = (p) => new Set(norm(typeText(p)).split(' ').filter((w) => (w.
 // How likely two products (from different shops) are the same item: { shared, score }, or null when
 // the brand differs, the colours clearly differ, or too few model words match.
 // With { ignoreColour: true } it only asks "same model?", for showing other colours of a model.
+// Versions within one model line: a "Romy Pebbled Tote" is not the "Romy Small", the "Romy Suede" or the
+// "Romy Bauletto". Read from the names only (a shop's category in the link, such as Zalando's "velka
+// kabelka", is not the item's size).
+const VARIANTS = {
+  size: { mini: /\bmini\b/, small: /\b(small|maly|mala|male|petite)\b/, medium: /\b(medium|stredni)\b/, large: /\b(large|oversized?)\b/ },
+  material: { suede: /\b(suede|semis\w*)\b/, wool: /\b(wool|vlnen\w*)\b/, nylon: /\bnylon\w*/, canvas: /\b(canvas|platen\w*)\b/, raffia: /\b(raffia|rafi\w*)\b/, patent: /\b(patent|lakovan\w*)\b/, shearling: /\b(shearling|teddy)\b/ },
+  // "Shoulder" is left out: a tote is a shoulder bag too.
+  style: { tote: /\b(tote|shopper)\b/, crossbody: /\bcross ?body\b/, bauletto: /\b(bauletto|satchel)\b/, halfmoon: /\bhalf moon\b/, hobo: /\bhobo\b/, clutch: /\b(clutch|psanick\w*)\b/, backpack: /\b(backpack|batoh\w*)\b/, bucket: /\bbucket\b/, camera: /\bcamera\b/ },
+};
+const variantOf = (name, aspect) => new Set(Object.entries(VARIANTS[aspect]).filter(([, re]) => re.test(norm(name))).map(([k]) => k));
+const disjoint = (x, y) => ![...x].some((v) => y.has(v));
+// Which aspects tell b apart from a, e.g. ['size'] for "Romy Small" against "Romy Pebbled Tote". A size or
+// material that only b names is a different version; a style counts only when both name one.
+// { clash: true } counts only aspects both names give, and differently: for two of your own products,
+// where one shop often leaves the size out ("Perry" at Answear is the "Perry Mini Tote" at Zalando).
+export function variantDiffers(a, b, { clash = false } = {}) {
+  const out = [];
+  for (const aspect of ['size', 'material']) {
+    const va = variantOf(a.name, aspect), vb = variantOf(b.name, aspect);
+    if (vb.size && (va.size ? disjoint(va, vb) : !clash)) out.push(aspect);
+  }
+  const sa = variantOf(a.name, 'style'), sb = variantOf(b.name, 'style');
+  if (sa.size && sb.size && disjoint(sa, sb)) out.push('style');
+  // This item says what kind of bag it is ("tote") and the other does not ("Kožená kabelka Romy"): the
+  // model line has several bags, so it cannot count as this one. Between your own products this is
+  // left open, since some shops never name it.
+  else if (!clash && sa.size && !sb.size) out.push('unnamed');
+  return out;
+}
+
 // { strict: true } is for noisy titles (Google Shopping): the other product must name its type, and
 // carry the model number when this one has one, unless both share a style code.
 export function sameItemScore(a, b, { ignoreColour = false, strict = false } = {}) {
@@ -141,7 +171,10 @@ export function sameItemScore(a, b, { ignoreColour = false, strict = false } = {
   const shared = [...wa].filter((w) => wb.has(w));
   if (!shared.length) return null;
   const score = shared.length / new Set([...wa, ...wb]).size;
-  return score < MIN_SCORE ? null : { shared, score };
+  if (score < MIN_SCORE) return null;
+  // The same model line in another size, material or style: listed as similar, not as this item.
+  const variant = variantDiffers(a, b);
+  return variant.length ? { shared, score, variant } : { shared, score };
 }
 
 // What to type into a shop's search for this product: brand and model words ("coach brooklyn 39").
@@ -179,7 +212,7 @@ export function suggestMatches(items, dismissed = new Set()) {
         if (a.shops.some((s) => b.shops.includes(s))) continue; // two products of one shop are different products
         if (dismissed.has(pairKey(a.id, b.id))) continue;
         const m = sameItemScore(a, b);
-        if (!m) continue;
+        if (!m || variantDiffers(a, b, { clash: true }).length) continue; // clearly another version
         out.push({ a: a.id, b: b.id, ...m });
       }
     }

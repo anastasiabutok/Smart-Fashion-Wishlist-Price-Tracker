@@ -89,3 +89,28 @@ test('categories come from the name and the shop links (Czech type words)', () =
   assert.equal(cat('THE ALL DAY SLIM BOTTLE', 'https://www.zalando.cz/stanley-all-day-slim-bottle-sportovni-lahev.html'), 'Other');
   assert.equal(CATEGORY_ORDER.at(-1), 'Other');
 });
+
+test('another size, material or style of the same model line is only similar (Romy Pebbled Tote)', async () => {
+  const { variantDiffers, sameItemScore } = await import('../src/match.js');
+  const tote = { brand: 'Tory Burch', name: 'ROMY PEBBLED TOTE', color: 'deep brown' };
+  const v = (name) => variantDiffers(tote, { name });
+  assert.deepEqual(v('Taška dámská kožená Romy Small'), ['size', 'unnamed']);
+  assert.deepEqual(v('Semišová kabelka Tory Burch Romy'), ['material', 'unnamed']);
+  assert.deepEqual(v('Crossbody kabelka dámská vlněná Romy'), ['material', 'style']);
+  assert.deepEqual(v("Tory Burch Women's Romy Half Moon Shoulder Bag"), ['style']);
+  assert.deepEqual(v('Tory Burch Romy Bauletto Kabelka'), ['style']);
+  // Only a result that also says "tote" is this item; a plain "Romy" bag may be any of the line's bags.
+  assert.deepEqual(v("Tory Burch Women's Romy tote bag"), []);
+  assert.deepEqual(v('Tote taška dámská kožená Romy'), []);
+  assert.deepEqual(v('Kožená kabelka Tory Burch Romy'), ['unnamed']);
+  assert.deepEqual(v('TORY BURCH Romy Pebbled Leather Shoulder Bag with Double T Logo'), ['unnamed']);
+  // An item that does not name its kind accepts any.
+  assert.deepEqual(variantDiffers({ name: 'Kožená kabelka Romy' }, { name: 'Romy tote bag' }), []);
+  // sameItemScore marks it, so Compare prices lists it under "Similar".
+  assert.deepEqual(sameItemScore(tote, { brand: 'Tory Burch', name: 'Romy Small Tote', color: 'brown' }).variant, ['size']);
+  assert.equal(sameItemScore(tote, { brand: 'Tory Burch', name: 'Romy tote bag', color: 'brown' }).variant, undefined);
+  assert.deepEqual(sameItemScore(tote, { brand: 'Tory Burch', name: 'Romy bag', color: 'brown' }).variant, ['unnamed']);
+  // Two of your own products: only a clear clash counts, since shops often leave the size out.
+  assert.deepEqual(variantDiffers({ name: 'PERRY MINI TOTE' }, { name: 'Kožená kabelka Perry' }, { clash: true }), []);
+  assert.deepEqual(variantDiffers({ name: 'Perry Small' }, { name: 'Perry Large' }, { clash: true }), ['size']);
+});

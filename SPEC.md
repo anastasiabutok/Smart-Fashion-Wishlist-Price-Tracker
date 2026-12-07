@@ -29,7 +29,8 @@ Push notifications, wishlist sync, browser extension, automatic scraping, screen
 Noted by Nasta on 2026-12-07.
 - Per shop, check whether it delivers to the person's chosen country (setting in the profile, default Czech Republic), and hide or flag shops that do not.
 - Show the total cost, not just the price: delivery fee, and for shops outside the EU (for example the USA) customs duty, import VAT and handling fees. Compare and sort by that total.
-- Until then the "Compare prices" list says that prices do not include delivery or fees.
+- Done 2026-12-07 for the Czech Republic: Compare prices sorts by the delivered total (`public/delivery.js`); a Delivery page shows and edits each shop's details. Shops' fees are only filled in where their own delivery page confirmed them; customs is an estimate.
+- Still open: choosing another delivery country; fees for more shops (most block automated reading); duty rates per product type (shoes, bags) instead of one clothing rate.
 
 ## Open risk (verify first)
 Whether the same item can be matched reliably across shops, and whether public shop pages can be read at all. Matching needs brand + name + colour; uncertain matches are marked "uncertain" and the user confirms.

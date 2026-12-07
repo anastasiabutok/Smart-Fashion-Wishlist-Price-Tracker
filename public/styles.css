@@ -90,3 +90,5 @@ main.wide { max-width:1080px; }
 @media (min-width:700px) { .grid { grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); } }
 .flag.sale { color:#b42318; border-color:#f3b0a8; }
 .badge.sale { color:#d4513f; border-color:#d4513f; }
+.small { font-size: 12px; }
+.warn-text { color: #a40000; }

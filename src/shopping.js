@@ -3,6 +3,7 @@
 // Farfetch or Mytheresa) with their prices. Needs SERPAPI_KEY in the private .env file; without it this
 // source is simply skipped. The key is only ever sent to SerpApi.
 import { shopFromHost, czkRates } from './extract.js';
+import { parseDeliveryText } from '../public/delivery.js';
 
 export const GOOGLE_SHOPPING = 'Google Shopping';
 export const hasShoppingKey = () => Boolean(process.env.SERPAPI_KEY);
@@ -36,6 +37,8 @@ export async function parseShoppingResults(json, { ratesFn = czkRates } = {}) {
       image_url: /^https:\/\//.test(r.thumbnail || '') ? r.thumbnail : null, via: GOOGLE_SHOPPING,
       // Google's own page for this product, listing every shop that sells it (see productStores).
       token: r.immersive_product_page_token || null, multiple: Boolean(r.multiple_sources),
+      // Google's delivery note for this offer ("Doprava zdarma"), when it gives one.
+      ...(parseDeliveryText(r.delivery) != null ? { delivery: parseDeliveryText(r.delivery) } : {}),
     });
   }
   return out;

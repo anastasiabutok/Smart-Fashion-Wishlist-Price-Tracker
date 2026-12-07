@@ -58,6 +58,8 @@ export function openDb(path = 'data.sqlite') {
   db.exec('CREATE TABLE IF NOT EXISTS match_dismissed (profile TEXT NOT NULL, pair TEXT NOT NULL, PRIMARY KEY (profile, pair))');
   // Per profile: the email address for target-price alerts.
   db.exec('CREATE TABLE IF NOT EXISTS profile_settings (profile TEXT PRIMARY KEY, email TEXT)');
+  // Per profile and shop: delivery details the person entered (JSON), used over what the app knows.
+  db.exec('CREATE TABLE IF NOT EXISTS shop_delivery (profile TEXT NOT NULL, shop TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (profile, shop))');
   // target_notified = the price an alert email was last sent for, so the same price is not emailed twice.
   const itemColumns = db.prepare('PRAGMA table_info(items)').all().map((c) => c.name);
   if (!itemColumns.includes('target_notified')) db.exec('ALTER TABLE items ADD COLUMN target_notified REAL');
@@ -130,6 +132,13 @@ export function createStore(db) {
     },
     setEmail(profile, email) {
       q('INSERT INTO profile_settings (profile, email) VALUES (?, ?) ON CONFLICT(profile) DO UPDATE SET email = excluded.email').run(profile, email);
+    },
+    deliveryOverrides(profile) {
+      return Object.fromEntries(q('SELECT shop, data FROM shop_delivery WHERE profile = ?').all(profile).map((r) => [r.shop, JSON.parse(r.data)]));
+    },
+    setDelivery(profile, shop, data) {
+      if (data == null) q('DELETE FROM shop_delivery WHERE profile = ? AND shop = ?').run(profile, shop);
+      else q('INSERT INTO shop_delivery (profile, shop, data) VALUES (?, ?, ?) ON CONFLICT(profile, shop) DO UPDATE SET data = excluded.data').run(profile, shop, JSON.stringify(data));
     },
     itemIdOfSource(sourceId) {
       return q('SELECT item_id FROM sources WHERE id = ?').get(sourceId)?.item_id ?? null;

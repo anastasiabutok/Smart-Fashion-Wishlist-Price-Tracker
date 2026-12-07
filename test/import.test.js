@@ -127,3 +127,13 @@ test('two imports of the same card at the same time save it once', async () => {
   assert.equal(readdirSync(uploadDir).length, 1); // the second photo copy is removed again
   server.close();
 });
+
+test('productCards reads Answear wishlist cards, including prices and sizes written on one line', () => {
+  const raw = JSON.parse(readFileSync(new URL('./fixtures/answear-wishlist-cards.json', import.meta.url), 'utf8'));
+  assert.deepEqual(productCards(raw, 'https://answear.cz/wishlist'), [
+    { url: 'https://answear.cz/p/acme-reformer-bezova-rfm00001-17-1000001', brand: 'Acme', name: 'Reformer', color: 'béžová', price_text: '2899 Kč', size: 'One Size', sold_out: false, image_url: 'https://img2.ans-media.com/i/474x717/AW26-AAAA-99X_F1.avif?v=1' },
+    // Discount badges come before the brand; the current price comes before the usual one.
+    { url: 'https://answear.cz/p/acme-oboustranny-pasek-damsky-kozeny-cerny-1000002', brand: 'Acme', name: 'Oboustranný pásek dámský kožený', color: 'černá', price_text: '3899 Kč', size: 'S', sold_out: false, image_url: 'https://img2.ans-media.com/i/474x717/AW26-BBBB-99X_F1.avif?v=1' },
+    { url: 'https://answear.cz/p/acme-rukavice-damske-kozene-cerne-1000003', brand: 'Acme', name: 'Rukavice dámské kožené', color: 'černá', price_text: '3 699 Kč', size: 'M', sold_out: true, image_url: null },
+  ]);
+});

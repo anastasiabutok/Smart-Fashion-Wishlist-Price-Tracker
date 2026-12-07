@@ -28,34 +28,67 @@ export function productLinks(hrefs, pageUrl) {
 }
 
 const clean = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+const PRICE = /\d[\d\s.,]*\s?Kč/;
+
+// The elements that are one product card on a shop's wishlist page (Zalando, Answear).
+// Products shown elsewhere on the page, such as "Recently viewed", are not inside these.
+export const CARD_SELECTOR = 'article, [data-test="favouriteItem"]';
+
+// "Velikost: S" can be one text or two ("Velikost:", "S").
+function valueAfter(lines, label) {
+  const i = lines.findIndex((l) => l.toLowerCase().startsWith(label));
+  if (i < 0) return null;
+  return clean(lines[i].slice(label.length)) || lines[i + 1] || null;
+}
+
+// Zalando: headings are [brand, "NAME - Type - colour"]; the first price after them is the current one.
+function zalandoCard(raw, lines) {
+  const [brand, title] = (raw.headings ?? []).map(clean);
+  if (!brand || !title) return null;
+  const parts = title.split(' - ').map(clean).filter(Boolean);
+  return {
+    brand,
+    name: parts[0],
+    color: parts.length >= 2 ? parts[parts.length - 1] : null,
+    price_text: lines.slice(lines.indexOf(title) + 1).find((l) => /^\d[\d\s.,]*Kč$/.test(l)) ?? null,
+    size: valueAfter(lines, 'size:') ?? valueAfter(lines, 'velikost:'),
+    sold_out: lines.includes('Vyprodáno'),
+  };
+}
+
+// Answear: [badges…, brand, name, ("Aktuální cena:"), price, …, "Velikost:", size, "Barva:", colour].
+function answearCard(raw, lines) {
+  const at = lines.findIndex((l) => /^aktuální cena/i.test(l) || new RegExp(`^${PRICE.source}$`).test(l));
+  if (at < 2) return null;
+  const priceLine = lines.slice(at).find((l) => PRICE.test(l)) ?? '';
+  return {
+    brand: lines[at - 2],
+    name: lines[at - 1],
+    color: valueAfter(lines, 'barva:'),
+    price_text: PRICE.exec(priceLine)?.[0].trim() ?? null,
+    size: valueAfter(lines, 'velikost:'),
+    sold_out: lines.some((l) => /již není dostupný|vyprodáno/i.test(l)),
+  };
+}
 
 // Reads products from the cards of a wishlist page, so the app does not have to open every product
-// page (Zalando blocks that after a few pages). Each raw card is what the page shows:
-// { href, headings: [brand, "NAME - Type - colour"], lines: visible text, image }.
-// Cards that do not look like this are skipped; their links are read the slow way.
+// page (shops block that after a few pages). Each raw card is { href, headings, lines, image }:
+// its link, its h3 texts, all its texts in page order, and its photo address.
 export function productCards(rawCards, pageUrl) {
+  let host;
+  try { host = new URL(pageUrl).hostname; } catch { return []; }
+  const read = /(^|\.)zalando\./.test(host) ? zalandoCard : /(^|\.)answear\./.test(host) ? answearCard : null;
+  if (!read) return [];
   const out = [];
   const seen = new Set();
   for (const raw of Array.isArray(rawCards) ? rawCards : []) {
     const [url] = productLinks([raw?.href ?? ''], pageUrl);
-    const [brand, title] = (raw?.headings ?? []).map(clean);
-    if (!url || seen.has(url) || !brand || !title) continue;
+    if (!url || seen.has(url)) continue;
+    const card = read(raw, (raw.lines ?? []).map(clean).filter(Boolean));
+    if (!card?.brand || !card.name) continue;
     seen.add(url);
-    const parts = title.split(' - ').map(clean).filter(Boolean);
-    const lines = (raw.lines ?? []).map(clean);
-    // The first price after the title is the current one; later ones are "usual" or "median" prices.
-    const afterTitle = lines.slice(lines.indexOf(title) + 1);
-    const size = lines.find((l) => /^(size|velikost):/i.test(l))?.replace(/^[^:]+:\s*/, '') || null;
-    out.push({
-      url,
-      brand,
-      name: parts[0],
-      color: parts.length >= 2 ? parts[parts.length - 1] : null,
-      price_text: afterTitle.find((l) => /^\d[\d\s.,]*Kč$/.test(l)) ?? null,
-      size,
-      image_url: /^https:\/\//.test(raw.image ?? '') ? raw.image : null,
-      sold_out: lines.includes('Vyprodáno'),
-    });
+    const size = card.size && /^one ?size$/i.test(card.size) ? 'One Size' : card.size;
+    out.push({ url, ...card, size: size || null, image_url: /^https:\/\//.test(raw.image ?? '') ? raw.image : null });
   }
   return out;
 }

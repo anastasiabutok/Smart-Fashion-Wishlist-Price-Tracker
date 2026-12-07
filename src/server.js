@@ -328,7 +328,7 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
               return src.map((s) => ({ item_id: o.id, shop: s.shop, url: s.url, name: o.name, brand: o.brand, color: o.color, price: s.price, image_url: o.image_url, same_colour: Boolean(item.color && o.color && coloursMatch(item.color, o.color)) }));
             }).sort(byPrice);
             const queries = searchQueries(item);
-            if (!queries.length) return send(res, 200, { query: '', shops: [], in_app: inApp, note: 'This product has no model name to search shops for (only words like "belt" or "bag").' });
+            if (!queries.length) return send(res, 200, { query: '', shops: [], in_app: inApp, google_shopping: hasShoppingKey(), note: 'This product has no model name to search shops for (only words like "belt" or "bag").' });
             const shops = SEARCHABLE_SHOPS.filter((s) => !have.has(s));
             const out = [];
             for (const shop of shops) {

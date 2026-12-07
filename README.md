@@ -10,6 +10,15 @@ Requires Node 22.5+ (uses built-in `node:sqlite`, no npm install needed).
 
 On a phone on the same Wi-Fi open `http://<computer-ip>:3000` and use "Add to Home Screen".
 
+### Start automatically on a Mac
+The app can run as a login service (launchd agent), so it starts when you log in and restarts if it stops. The service file is `~/Library/LaunchAgents/local.price-tracker.plist` (it runs `node --no-warnings --env-file-if-exists=.env src/server.js` in this folder); its output goes to `~/Library/Logs/price-tracker.log`. Because this folder is in Downloads, macOS asks once to let `node` access the Downloads folder.
+
+    launchctl kickstart -k gui/$(id -u)/local.price-tracker   # restart (after a code change or a new .env)
+    launchctl bootout gui/$(id -u)/local.price-tracker        # stop it until the next login
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.price-tracker.plist   # start it again
+
+While the service runs, `npm start` cannot also use port 3000. To remove auto-start for good, stop it and delete the .plist file.
+
 ### More shops in "Compare prices" (Google Shopping)
 Zalando and Answear are searched directly. Many more shops (Farfetch, Mytheresa, Vitkac…) come from Google Shopping for the Czech Republic through [SerpApi](https://serpapi.com) (free: 250 searches a month; one search per "Compare prices" click, two when the first finds nothing). Create a free SerpApi account, copy `.env.example` to `.env` and put your key after `SERPAPI_KEY=`, then restart `npm start`. `.env` stays on your computer and is never committed. Without a key the app works as before.
 

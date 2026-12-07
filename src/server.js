@@ -269,7 +269,9 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
           const item = store.getItem(profile, itemId);
           if (!item) return send(res, 404, { error: 'not found' });
           if (!sub && method === 'GET') {
-            return send(res, 200, { ...itemView(item, store.listCodes(profile)), history: store.historyFor(itemId) });
+            // search_query: brand and model words, for opening a search in the person's own browser (Lyst).
+            const search_query = searchQueries(item)[0] || [item.brand, item.name].filter(Boolean).join(' ');
+            return send(res, 200, { ...itemView(item, store.listCodes(profile)), history: store.historyFor(itemId), search_query });
           }
           if (!sub && method === 'PATCH') {
             store.updateItem(profile, itemId, await readBody(req));

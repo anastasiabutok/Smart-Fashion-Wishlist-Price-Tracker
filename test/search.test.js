@@ -156,3 +156,11 @@ test('a pasted link from any shop is added under its web address; a blocked page
   assert.equal(blocked.status, 502);
   assert.equal(blocked.json.shop, '8.8.4.4');
 });
+
+test('a product comes with search words for opening Lyst in the browser', async (t) => {
+  const call = await app(t, async () => new Response('<html></html>', { status: 200 }));
+  const perry = (await call('POST', 'items', { name: 'Kožená kabelka Tory Burch Perry', brand: 'Tory Burch', sources: [{ shop: 'Answear', price: 1, url: 'https://answear.cz/p/perry' }] })).json;
+  assert.equal((await call('GET', `items/${perry.id}`)).json.search_query, 'tory burch perry');
+  const belt = (await call('POST', 'items', { name: 'Pásek', brand: 'Tory Burch', sources: [{ shop: 'Zalando', price: 1, url: 'https://www.zalando.cz/x' }] })).json;
+  assert.equal((await call('GET', `items/${belt.id}`)).json.search_query, 'Tory Burch Pásek', 'no model name: brand and name');
+});

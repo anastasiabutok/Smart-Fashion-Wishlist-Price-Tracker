@@ -137,6 +137,7 @@ async function itemView(id) {
       <h2 style="margin-top:0">Find it in other shops</h2>
       <button id="compare" type="button" class="primary">Compare prices in all shops</button>
       <div id="compare-box"></div>
+      ${lystLinks(i)}
       <p class="muted">Or open a search, find the same item, paste its link here. The price is read and added.</p>
       <div>${otherShops.map((s) => `<a class="badge" target="_blank" rel="noopener" href="${esc(`https://www.google.com/search?q=${encodeURIComponent([i.brand, i.name, i.color].filter(Boolean).join(' '))}+site:${s.domain}`)}">${esc(s.name)}</a>`).join(' ')}</div>
       <div style="display:grid;grid-template-columns:1fr auto;gap:10px;margin-top:10px"><input id="from-link" inputmode="url" placeholder="https://… link from another shop"><button id="from-link-btn" type="button">Add</button></div>
@@ -342,6 +343,19 @@ async function codesView() {
   };
 }
 
+// Lyst shows the same item at many shops the app cannot search itself (Farfetch, Mytheresa, SSENSE…).
+// Its terms do not allow the app to read it automatically, so these links open it in your own browser;
+// a cheaper shop found there can be pasted into the link field.
+const slug = (s) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ø/g, 'o').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+function lystLinks(i) {
+  const q = i.search_query || [i.brand, i.name].filter(Boolean).join(' ');
+  if (!q) return '';
+  const search = `https://www.lyst.com/search/?q=${encodeURIComponent(q)}`;
+  const brand = i.brand ? `https://www.lyst.com/designer/${slug(i.brand)}/` : '';
+  return `<a class="lyst-btn" href="${esc(search)}" target="_blank" rel="noopener">Open on Lyst (many more shops)</a>
+    ${brand ? `<p class="muted" style="text-align:center">or <a href="${esc(brand)}" target="_blank" rel="noopener">all ${esc(i.brand)} on Lyst</a>. Found it cheaper? Paste that shop's link below.</p>` : ''}`;
+}
+
 // All shops that have this item, cheapest first: the shops already saved on it, plus what a search of
 // the other shops finds (one search page per shop). Same model in another colour is listed apart.
 async function compareInto(box, i, onAdded) {
@@ -399,7 +413,8 @@ async function compareView(id) {
   view.innerHTML = `<a class="card item" href="#/item/${i.id}" style="text-decoration:none;color:inherit">
       ${img ? `<img class="thumb" src="${esc(img)}" alt="">` : '<div class="thumb"></div>'}
       <div class="grow"><div class="name">${esc(i.name)}</div><div class="mute">${esc([i.brand, i.color].filter(Boolean).join(' · '))}</div></div></a>
-    <div class="card" id="compare-box"></div>`;
+    <div class="card" id="compare-box"></div>
+    <div class="card">${lystLinks(i)}<a class="mute" href="#/item/${i.id}">Paste a shop's link on the product page</a></div>`;
   await compareInto(view.querySelector('#compare-box'), i, () => compareView(id));
 }
 

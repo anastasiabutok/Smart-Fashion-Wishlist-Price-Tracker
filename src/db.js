@@ -56,6 +56,11 @@ export function openDb(path = 'data.sqlite') {
   if (!sourceColumns.includes('regular_price')) db.exec('ALTER TABLE sources ADD COLUMN regular_price REAL');
   // Suggested same-item pairs the person said are not the same ("12-48": the two item ids, smaller first).
   db.exec('CREATE TABLE IF NOT EXISTS match_dismissed (profile TEXT NOT NULL, pair TEXT NOT NULL, PRIMARY KEY (profile, pair))');
+  // Per profile: the email address for target-price alerts.
+  db.exec('CREATE TABLE IF NOT EXISTS profile_settings (profile TEXT PRIMARY KEY, email TEXT)');
+  // target_notified = the price an alert email was last sent for, so the same price is not emailed twice.
+  const itemColumns = db.prepare('PRAGMA table_info(items)').all().map((c) => c.name);
+  if (!itemColumns.includes('target_notified')) db.exec('ALTER TABLE items ADD COLUMN target_notified REAL');
   return db;
 }
 
@@ -119,6 +124,18 @@ export function createStore(db) {
     },
     setAvailability(sourceId, availability) {
       q('UPDATE sources SET availability = ? WHERE id = ?').run(availability, sourceId);
+    },
+    settings(profile) {
+      return q('SELECT email FROM profile_settings WHERE profile = ?').get(profile) ?? { email: null };
+    },
+    setEmail(profile, email) {
+      q('INSERT INTO profile_settings (profile, email) VALUES (?, ?) ON CONFLICT(profile) DO UPDATE SET email = excluded.email').run(profile, email);
+    },
+    itemIdOfSource(sourceId) {
+      return q('SELECT item_id FROM sources WHERE id = ?').get(sourceId)?.item_id ?? null;
+    },
+    setTargetNotified(profile, id, price) {
+      q('UPDATE items SET target_notified = ? WHERE profile = ? AND id = ?').run(price, profile, id);
     },
     setRegularPrice(sourceId, regularPrice) {
       q('UPDATE sources SET regular_price = ? WHERE id = ?').run(regularPrice, sourceId);

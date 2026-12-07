@@ -8,6 +8,7 @@ import { rankSources, atOrBelowTarget, allSoldOut, latestChange, saleOf } from '
 import { extractFromUrl, downloadImage, matchProduct, parsePrice, shopFromHost, fetchHtml, coloursMatch, coloursDiffer } from './extract.js';
 import { suggestMatches, pairKey, sameItemScore, searchQueries, typeWord, sameBrandAndType, googleQuery, productCategory } from './match.js';
 import { SEARCHABLE_SHOPS, searchUrl, parseSearchResults } from './search.js';
+import { hasEmailKey, validEmail, targetEmail, sendEmail } from './notify.js';
 import { GOOGLE_SHOPPING, hasShoppingKey, searchGoogleShopping, productStores, shoppingPageUrl } from './shopping.js';
 
 const PUBLIC_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..', 'public');
@@ -46,7 +47,7 @@ const IMPORT_DELAY_MS = 3000;
 const USED_OFFER = /\b(used|pre-?owned|pre-?loved|second[- ]?hand|vintage|použit[ýáé]?|bazar)\b|二手|中古/i;
 const GOOGLE_CACHE_MS = 12 * 60 * 60 * 1000;
 
-export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'uploads', fetchFn, importDelayMs = IMPORT_DELAY_MS, ratesFn } = {}) {
+export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'uploads', fetchFn, importDelayMs = IMPORT_DELAY_MS, ratesFn, emailFetchFn } = {}) {
   const readRaw = async (req) => {
     const chunks = [];
     let size = 0;
@@ -82,6 +83,36 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
     } catch { return null; }
   };
   const googleCache = new Map();
+
+  // Target-price alerts: after prices change, products whose cheapest shop you can buy from is at or
+  // below your target. Each is emailed once per price; a further drop is emailed again, and once it is
+  // above the target again the next hit is new. Without an email address or a Resend key nothing is
+  // sent (and nothing is marked, so the alert comes once both are set up). Never fails the request.
+  const checkTargets = async (profile, ids, appUrl) => {
+    const hits = [];
+    for (const id of new Set(ids)) {
+      const item = store.getItem(profile, id);
+      if (!item) continue;
+      const best = itemView(item, store.listCodes(profile)).best;
+      const reached = item.target_price != null && best && best.final <= item.target_price;
+      if (!reached) { if (item.target_notified != null) store.setTargetNotified(profile, id, null); continue; }
+      if (item.target_notified == null || best.final < item.target_notified) {
+        hits.push({ id, name: item.name, brand: item.brand, price: best.final, target: item.target_price, shop: best.shop, url: best.url });
+      }
+    }
+    const email = store.settings(profile).email;
+    const out = { reached: hits.length, emailed: 0, email_ready: Boolean(email && hasEmailKey()) };
+    if (!hits.length || !out.email_ready) return out;
+    try {
+      await sendEmail({ to: email, ...targetEmail(hits, appUrl) }, { fetchFn: emailFetchFn });
+      for (const h of hits) store.setTargetNotified(profile, h.id, h.price);
+      out.emailed = hits.length;
+    } catch (e) {
+      out.error = e.message;
+    }
+    return out;
+  };
+  const appUrlOf = (req) => `http://${String(req.headers.host || 'localhost:3000').replace(/[^\w.:\[\]-]/g, '')}`;
   const dropImage = async (stored) => {
     const name = String(stored ?? '').replace(/^\/uploads\//, '');
     if (UPLOAD_NAME.test(name)) await unlink(join(uploadDir, name)).catch(() => {}); // only the app's own photo files
@@ -146,7 +177,7 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
                 if (availability) store.setAvailability(existing.id, availability);
                 if (price != null) store.setRegularPrice(existing.id, regularPrice); // no longer reduced: cleared
                 const changed = price != null && store.updatePrice(existing.id, price);
-                results.push({ url: link, status: changed ? 'price changed' : 'already in your list', old_price: existing.price, price, availability, was: existing.availability });
+                results.push({ url: link, status: changed ? 'price changed' : 'already in your list', item_id: existing.item_id, old_price: existing.price, price, availability, was: existing.availability });
                 continue;
               }
               const shop = shopFromHost(new URL(link).hostname) || 'Other';
@@ -159,11 +190,24 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
               results.push({ url: link, status: 'failed', error: e.message || String(e) });
             }
           }
-          return send(res, 200, { results });
+          const alerts = await checkTargets(profile, results.map((r) => r.item_id ?? r.id).filter(Boolean), appUrlOf(req));
+          return send(res, 200, { results, alerts });
         }
 
         // Products that may be the same item at two shops (see match.js). GET lists the suggestions;
         // the person then combines a pair (merge) or says it is not the same item (dismiss).
+        // Your email address for target-price alerts, and whether emails can be sent (Resend key set).
+        if (kind === 'settings') {
+          if (method === 'GET') return send(res, 200, { ...store.settings(profile), email_ready: hasEmailKey() });
+          if (method === 'PUT') {
+            const b = await readBody(req);
+            const email = String(b.email ?? '').trim();
+            if (email && !validEmail(email)) return send(res, 400, { error: 'That does not look like an email address.' });
+            store.setEmail(profile, email || null);
+            return send(res, 200, { ...store.settings(profile), email_ready: hasEmailKey() });
+          }
+        }
+
         if (kind === 'matches') {
           const codes = store.listCodes(profile);
           if (!id && method === 'GET') {
@@ -297,8 +341,21 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
             return send(res, 200, { ...itemView(item, store.listCodes(profile)), history: store.historyFor(itemId), search_query });
           }
           if (!sub && method === 'PATCH') {
-            store.updateItem(profile, itemId, await readBody(req));
-            return send(res, 200, itemView(store.getItem(profile, itemId), store.listCodes(profile)));
+            const b = await readBody(req);
+            // A target may come as "4 000 Kč"; an empty one removes it. Anything else is refused, not
+            // silently saved as "no target".
+            if ('target_price' in b && b.target_price != null && b.target_price !== '') {
+              const t = typeof b.target_price === 'number' ? b.target_price : parsePrice(String(b.target_price));
+              if (!(t > 0)) return send(res, 400, { error: 'The target price must be a number, for example 4000.' });
+              b.target_price = t;
+            } else if ('target_price' in b) {
+              b.target_price = null;
+            } else {
+              b.target_price = item.target_price; // not part of this change: keep it
+            }
+            store.updateItem(profile, itemId, b);
+            const alerts = await checkTargets(profile, [itemId], appUrlOf(req));
+            return send(res, 200, { ...itemView(store.getItem(profile, itemId), store.listCodes(profile)), alerts });
           }
           if (!sub && method === 'DELETE') {
             store.deleteItem(profile, itemId);
@@ -462,6 +519,7 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
             const b = await readBody(req);
             if (!b.shop) return send(res, 400, { error: 'shop is required' });
             store.addSource(itemId, { ...b, shop_type: shopType(b.shop) });
+            await checkTargets(profile, [itemId], appUrlOf(req));
             return send(res, 201, itemView(store.getItem(profile, itemId), store.listCodes(profile)));
           }
         }
@@ -473,6 +531,8 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
             const b = await readBody(req);
             if (typeof b.price !== 'number') return send(res, 400, { error: 'price must be a number' });
             store.setPrice(Number(id), b.price);
+            const itemOf = store.itemIdOfSource(Number(id));
+            if (itemOf) await checkTargets(profile, [itemOf], appUrlOf(req));
             return send(res, 200, { ok: true });
           }
           if (method === 'DELETE') {

@@ -267,10 +267,13 @@ async function itemView(id) {
     </div>
     <div class="card">
       <h2 style="margin-top:0">Target price</h2>
-      <form id="target-form">
-        <label>The price you would buy at (optional, only for this item)</label>
-        <input name="target" inputmode="decimal" value="${i.target_price ?? ''}" placeholder="e.g. 10000">
+      <form id="target-form" novalidate>
+        <label>The price you would buy at (only for this item)</label>
+        <input name="target" inputmode="decimal" value="${i.target_price ?? ''}" placeholder="e.g. 4000">
+        <label>Email me at (for all your targets)</label>
+        <input name="email" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com">
         <button class="primary">Save target</button>
+        <p id="target-msg" class="muted" role="status"></p>
       </form>
       <button class="link" data-act="del-item">Delete item</button>
     </div>`;
@@ -324,10 +327,40 @@ async function itemView(id) {
     await api('POST', `/items/${id}/sources`, { shop: f.get('shop'), price: num(f.get('price')), url: f.get('url') || null });
     itemView(id);
   };
-  view.querySelector('#target-form').onsubmit = async (e) => {
+  // Target price and the email address for alerts. Saves in place (no jump to the top) and says what
+  // happens next.
+  const targetForm = view.querySelector('#target-form');
+  const targetMsg = view.querySelector('#target-msg');
+  api('GET', '/settings').then((s) => { if (s.email && !targetForm.elements.email.value) targetForm.elements.email.value = s.email; }).catch(() => {});
+  targetForm.onsubmit = async (e) => {
     e.preventDefault();
-    await api('PATCH', `/items/${id}`, { target_price: num(new FormData(e.target).get('target')) });
-    itemView(id);
+    const fd = new FormData(targetForm);
+    const button = targetForm.querySelector('button');
+    button.disabled = true;
+    targetMsg.textContent = 'Saving…';
+    try {
+      const settings = await api('PUT', '/settings', { email: String(fd.get('email') || '').trim() });
+      const saved = await api('PATCH', `/items/${id}`, { target_price: String(fd.get('target') || '').trim() });
+      const t = saved.target_price;
+      const best = saved.best;
+      const where = best ? `Now ${money(best.final)} at ${best.shop}` : 'No shop you can buy from has a price yet';
+      let text;
+      if (t == null) text = 'Target removed.';
+      else if (best && best.final <= t) {
+        text = `Saved. ${where}: already at your target!`
+          + (saved.alerts?.emailed ? ` Email sent to ${settings.email}.` : saved.alerts?.error ? ` The email could not be sent (${saved.alerts.error}).` : '');
+      } else {
+        text = `Saved: target ${money(t)}. ${where}${best ? `, ${money(best.final - t)} above your target` : ''}.`;
+      }
+      if (t != null && !settings.email) text += ' Add your email above to be told when it is reached.';
+      else if (t != null && !settings.email_ready) text += ` Emails to ${settings.email} start once the email service is set up in the app (see README).`;
+      else if (t != null && !(best && best.final <= t)) text += ` You will get an email at ${settings.email} when a shop you can buy from is at or below it.`;
+      targetMsg.textContent = text;
+      targetForm.elements.target.value = t ?? '';
+    } catch (err) {
+      targetMsg.textContent = err.message;
+    }
+    button.disabled = false;
   };
   view.onclick = async (e) => {
     const b = e.target.closest('button[data-act]');

@@ -66,21 +66,31 @@ async function itemsView() {
   const banner = matches.length
     ? `<a class="card banner" href="#/matches">${matches.length} ${matches.length === 1 ? 'product looks' : 'products look'} like the same item at two shops. <u>Review</u></a>`
     : '';
-  view.innerHTML = banner + items.map((i) => {
+  // Products you can buy first; sold out everywhere at the bottom, under their own heading.
+  const card = (i) => {
     const b = i.best;
     const img = imgUrl(i.image_url);
-    return `<div class="card item">
+    const last = i.last_price;
+    const price = b ? money(b.final, b.currency) : i.sold_out && last ? `<span class="was">${money(last.final, last.currency)}</span>` : '–';
+    const note = b ? `cheapest at ${esc(b.shop)}${b.availability === 'last_piece' ? ' · last piece' : ''}` : i.sold_out ? `last seen at ${esc(last?.shop ?? '')}` : 'no prices yet';
+    return `<div class="card item${i.sold_out ? ' gone' : ''}">
       <a href="#/item/${i.id}" class="item-link">
       ${img ? `<img class="thumb" src="${esc(img)}" alt="" loading="lazy">` : '<div class="thumb"></div>'}
       <div class="grow">
-        <div class="name">${esc(i.name)}</div>
+        <div class="name">${esc(i.name)}${i.sold_out ? '<span class="badge sold">sold out</span>' : ''}</div>
         <div class="mute">${esc([i.brand, i.color].filter(Boolean).join(' · '))}</div>
-        <div class="price">${b ? money(b.final, b.currency) : '–'}${i.at_target ? '<span class="badge good">at target</span>' : ''}</div>
-        <div class="mute">${b ? `cheapest at ${esc(b.shop)}` : 'no prices yet'}${i.sources.length > 1 ? ` · ${i.sources.length} shops` : ''}</div>
+        <div class="price">${price}${i.at_target ? '<span class="badge good">at target</span>' : ''}</div>
+        <div class="mute">${note}${i.sources.length > 1 ? ` · ${i.sources.length} shops` : ''}</div>
       </div></a>
-      <a class="compare-btn" href="#/compare/${i.id}">Compare prices</a></div>`;
-  }).join('');
+      <a class="compare-btn" href="#/compare/${i.id}">${i.sold_out ? 'Find it elsewhere' : 'Compare prices'}</a></div>`;
+  };
+  const buyable = items.filter((i) => !i.sold_out), gone = items.filter((i) => i.sold_out);
+  view.innerHTML = banner + buyable.map(card).join('')
+    + (gone.length ? `<h2 class="section-title">Sold out (${gone.length})</h2><p class="muted">Sold out at every shop you track them at. Prices are the last ones seen.</p>${gone.map(card).join('')}` : '');
 }
+
+// The shop's stock, as it showed on the last wishlist send.
+const stockBadge = (a) => (a === 'sold_out' ? '<span class="badge sold">sold out</span>' : a === 'last_piece' ? '<span class="badge warn">last piece</span>' : '');
 
 const dayLabel = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric', year: 'numeric' });
 
@@ -121,6 +131,7 @@ async function itemView(id) {
         ${s.cheapest ? '<span class="badge good">cheapest</span>' : ''}
         ${s.shop_type === 'gated' ? '<span class="badge">login needed</span>' : ''}
         ${s.uncertain ? '<span class="badge warn">uncertain match</span>' : ''}
+        ${stockBadge(s.availability)}
         <div class="mute">${esc(s.age)}${s.code_used ? ` · code ${esc(s.code_used.code)}` : ''}</div>
       </div>
       <div style="text-align:right">
@@ -375,7 +386,7 @@ async function compareInto(box, i, onAdded) {
   } catch (err) {
     r = { shops: [], note: err.message }; // e.g. no model name to search for: still show the saved shops
   }
-  const saved = i.sources.filter((s) => s.price != null).map((s) => ({ shop: s.shop, url: s.url, name: i.name, brand: i.brand, color: i.color, price: s.final ?? s.price, image_url: i.image_url, saved: true }));
+  const saved = i.sources.filter((s) => s.price != null).map((s) => ({ shop: s.shop, url: s.url, name: i.name, brand: i.brand, color: i.color, price: s.final ?? s.price, image_url: i.image_url, saved: true, availability: s.availability }));
   // Your other products that look like this item at another shop (for example on the other wishlist).
   const inApp = (r.in_app ?? []).map((x) => ({ ...x, mine: true }));
   const inAppUrls = new Set(inApp.map((x) => x.url));
@@ -383,17 +394,21 @@ async function compareInto(box, i, onAdded) {
   const others = r.shops.flatMap((s) => s.other_colours ?? []).filter((x) => !inAppUrls.has(x.url)).sort((x, y) => (x.price ?? Infinity) - (y.price ?? Infinity));
   // When a shop's result carries the product's style code, the rest of the model line is only similar.
   const similar = r.shops.flatMap((s) => s.similar ?? []).filter((x) => !inAppUrls.has(x.url)).sort((x, y) => (x.price ?? Infinity) - (y.price ?? Infinity));
-  const list = [...saved, ...inApp, ...found].sort((x, y) => (x.price ?? Infinity) - (y.price ?? Infinity));
+  // Cheapest first, but shops showing the item sold out go below the ones you can buy from.
+  const isGone = (x) => x.availability === 'sold_out';
+  const list = [...saved, ...inApp, ...found].sort((x, y) => (isGone(x) - isGone(y)) || ((x.price ?? Infinity) - (y.price ?? Infinity)));
+  const cheapestRow = list.find((x) => !isGone(x) && x.price != null);
   const addable = [];
-  const row = (x, n) => {
+  const row = (x) => {
     const img = imgUrl(x.image_url); // the app's own photo copies, or a shop's https photo
     if (!x.saved && !x.mine) addable.push(x);
     const action = x.saved ? ''
       : x.mine ? `<a class="link mute" href="#/matches">same item? combine</a>`
       : `<button class="link" type="button" data-add="${addable.length - 1}">add to item</button>`;
-    return `<div class="row${n === 0 ? ' best' : ''}">
+    const best = x === cheapestRow;
+    return `<div class="row${best ? ' best' : ''}${isGone(x) ? ' gone' : ''}">
       ${img ? `<img class="thumb small" src="${esc(img)}" alt="" loading="lazy">` : ''}
-      <div class="grow"><div class="name">${esc(x.shop)}${n === 0 ? '<span class="badge good">cheapest</span>' : ''}</div>
+      <div class="grow"><div class="name">${esc(x.shop)}${best ? '<span class="badge good">cheapest</span>' : ''}${stockBadge(x.availability)}</div>
         <a href="${esc(x.mine ? `#/item/${x.item_id}` : safeUrl(x.url))}" ${x.mine ? '' : 'target="_blank" rel="noopener"'} class="mute" style="color:inherit">${esc(x.name)}</a>
         <div class="mute">${esc(x.color || '')}${x.saved ? '<span class="badge">this product</span>' : ''}${x.mine ? '<span class="badge">in your list</span>' : ''}${x.same_colour ? '<span class="badge good">same colour</span>' : ''}${x.via ? ` <span>via ${esc(x.via)}</span>` : ''}</div></div>
       <div style="text-align:right"><div class="price">${money(x.price)}</div>${x.foreign_price != null ? `<div class="mute">from ${money(x.foreign_price, x.foreign_currency)}</div>` : ''}${x.delivery != null ? `<div class="mute">${x.delivery ? `+ ${money(x.delivery)} delivery` : 'free delivery'}</div>` : ''}${action}</div></div>`;

@@ -90,11 +90,15 @@ export function productCards(rawCards, pageUrl) {
     if (raw?.onWishlist !== true) continue;
     const [url] = productLinks([raw.href ?? ''], pageUrl);
     if (!url || seen.has(url)) continue;
-    const card = read(raw, (raw.lines ?? []).map(clean).filter(Boolean));
+    const lines = (raw.lines ?? []).map(clean).filter(Boolean);
+    const card = read(raw, lines);
     if (!card?.brand || !card.name) continue;
     seen.add(url);
     const size = card.size && /^one ?size$/i.test(card.size) ? 'One Size' : card.size;
-    out.push({ url, ...card, size: size || null, image_url: /^https:\/\//.test(raw.image ?? '') ? raw.image : null });
+    // In stock or not, as the shop shows it on the card: "Vyprodáno" / "Produkt již není dostupný"
+    // (sold out) or "Poslední kus" (last piece).
+    const availability = card.sold_out ? 'sold_out' : lines.some((l) => /^poslední kus$/i.test(l)) ? 'last_piece' : 'available';
+    out.push({ url, ...card, size: size || null, image_url: /^https:\/\//.test(raw.image ?? '') ? raw.image : null, availability });
   }
   return out;
 }

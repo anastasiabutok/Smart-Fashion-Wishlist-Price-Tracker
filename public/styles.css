@@ -47,3 +47,9 @@ button.link { border:0; background:none; color:var(--mute); text-decoration:unde
 .two button.ghost { padding:14px; border-radius:10px; }
 .readings { margin-top:8px; }
 .readings .row { padding:6px 0; font-size:14px; }
+.badge.sold { color:var(--mute); border-color:var(--mute); text-transform:uppercase; font-size:11px; letter-spacing:.04em; }
+.item.gone { opacity:.6; }
+.item.gone .thumb { filter:grayscale(1); }
+.was { color:var(--mute); text-decoration:line-through; font-weight:600; }
+.section-title { margin-top:28px; }
+.row.gone { opacity:.6; }

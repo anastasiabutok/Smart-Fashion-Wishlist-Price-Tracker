@@ -41,24 +41,26 @@ export function ageLabel(dateStr, now = new Date()) {
   return `${days} days ago`;
 }
 
-// Sources with a price first, sorted by final price ascending; unchecked ones last.
+const soldOut = (s) => s.availability === 'sold_out';
+
+// Shops you can buy from with a price first, sorted by final price ascending; then sold-out shops
+// (also by price); unchecked ones last. A sold-out shop is never the cheapest.
 export function rankSources(sources, codes, now = new Date()) {
   const ranked = sources.map((s) => {
     const { final, code } = bestPrice(s, codes, now);
     return { ...s, final, code_used: code, age: ageLabel(s.price_date, now) };
   });
-  ranked.sort((a, b) => {
-    if (a.final == null && b.final == null) return 0;
-    if (a.final == null) return 1;
-    if (b.final == null) return -1;
-    return a.final - b.final;
-  });
-  const first = ranked.find((r) => r.final != null);
+  const group = (s) => (s.final == null ? 2 : soldOut(s) ? 1 : 0);
+  ranked.sort((a, b) => group(a) - group(b) || (a.final ?? 0) - (b.final ?? 0));
+  const first = ranked.find((r) => r.final != null && !soldOut(r));
   if (first) first.cheapest = true;
   return ranked;
 }
 
 export function atOrBelowTarget(ranked, target) {
   if (target == null) return false;
-  return ranked.some((r) => r.final != null && r.final <= target);
+  return ranked.some((r) => r.final != null && !soldOut(r) && r.final <= target);
 }
+
+// Sold out everywhere it is known; unknown stock counts as available.
+export const allSoldOut = (sources) => sources.length > 0 && sources.every(soldOut);

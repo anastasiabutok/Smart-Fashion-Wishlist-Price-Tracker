@@ -81,10 +81,10 @@ const wishlistCards = JSON.parse(readFileSync(new URL('./fixtures/zalando-wishli
 test('productCards reads brand, name, colour, current price, size and photo from wishlist cards', () => {
   const cards = productCards(wishlistCards, 'https://www.zalando.cz/boards/favorites');
   assert.deepEqual(cards, [
-    { url: 'https://www.zalando.cz/acme-hebo-jednoduche-tricko-white-ac121d00y-a11.html', brand: 'Acme', name: 'HEBO', color: 'white', price_text: '2 665,00 Kč', size: 'S', image_url: 'https://img01.ztat.net/article/spp-media-p1/aaa/bbb.jpg?imwidth=300', sold_out: true },
-    { url: 'https://www.zalando.cz/acme-top-pearl-ac121e035-b11.html', brand: 'Acme', name: 'TOP MITZI', color: 'pearl', price_text: '3 000,00 Kč', size: '34', image_url: 'https://img01.ztat.net/article/spp-media-p1/ccc/ddd.jpg?imwidth=300', sold_out: false },
+    { url: 'https://www.zalando.cz/acme-hebo-jednoduche-tricko-white-ac121d00y-a11.html', brand: 'Acme', name: 'HEBO', color: 'white', price_text: '2 665,00 Kč', size: 'S', image_url: 'https://img01.ztat.net/article/spp-media-p1/aaa/bbb.jpg?imwidth=300', sold_out: true, availability: 'sold_out' },
+    { url: 'https://www.zalando.cz/acme-top-pearl-ac121e035-b11.html', brand: 'Acme', name: 'TOP MITZI', color: 'pearl', price_text: '3 000,00 Kč', size: '34', image_url: 'https://img01.ztat.net/article/spp-media-p1/ccc/ddd.jpg?imwidth=300', sold_out: false, availability: 'available' },
     // No model name: "Pásek - nero" is type and colour. A photo that is not a web address is dropped.
-    { url: 'https://www.zalando.cz/acme-pasek-nero-ac151d01t-k11.html', brand: 'Acme', name: 'Pásek', color: 'nero', price_text: '1 999,00 Kč', size: null, image_url: null, sold_out: false },
+    { url: 'https://www.zalando.cz/acme-pasek-nero-ac151d01t-k11.html', brand: 'Acme', name: 'Pásek', color: 'nero', price_text: '1 999,00 Kč', size: null, image_url: null, sold_out: false, availability: 'available' },
   ]);
   assert.deepEqual(productCards(wishlistCards, 'https://unknown-shop.example/'), []);
   assert.deepEqual(productCards(null, 'https://www.zalando.cz/'), []);
@@ -131,10 +131,10 @@ test('two imports of the same card at the same time save it once', async () => {
 test('productCards reads Answear wishlist cards, including prices and sizes written on one line', () => {
   const raw = JSON.parse(readFileSync(new URL('./fixtures/answear-wishlist-cards.json', import.meta.url), 'utf8'));
   assert.deepEqual(productCards(raw, 'https://answear.cz/wishlist'), [
-    { url: 'https://answear.cz/p/acme-reformer-bezova-rfm00001-17-1000001', brand: 'Acme', name: 'Reformer', color: 'béžová', price_text: '2899 Kč', size: 'One Size', sold_out: false, image_url: 'https://img2.ans-media.com/i/474x717/AW26-AAAA-99X_F1.avif?v=1' },
+    { url: 'https://answear.cz/p/acme-reformer-bezova-rfm00001-17-1000001', brand: 'Acme', name: 'Reformer', color: 'béžová', price_text: '2899 Kč', size: 'One Size', sold_out: false, image_url: 'https://img2.ans-media.com/i/474x717/AW26-AAAA-99X_F1.avif?v=1', availability: 'last_piece' },
     // Discount badges come before the brand; the current price comes before the usual one.
-    { url: 'https://answear.cz/p/acme-oboustranny-pasek-damsky-kozeny-cerny-1000002', brand: 'Acme', name: 'Oboustranný pásek dámský kožený', color: 'černá', price_text: '3899 Kč', size: 'S', sold_out: false, image_url: 'https://img2.ans-media.com/i/474x717/AW26-BBBB-99X_F1.avif?v=1' },
-    { url: 'https://answear.cz/p/acme-rukavice-damske-kozene-cerne-1000003', brand: 'Acme', name: 'Rukavice dámské kožené', color: 'černá', price_text: '3 699 Kč', size: 'M', sold_out: true, image_url: null },
+    { url: 'https://answear.cz/p/acme-oboustranny-pasek-damsky-kozeny-cerny-1000002', brand: 'Acme', name: 'Oboustranný pásek dámský kožený', color: 'černá', price_text: '3899 Kč', size: 'S', sold_out: false, image_url: 'https://img2.ans-media.com/i/474x717/AW26-BBBB-99X_F1.avif?v=1', availability: 'last_piece' },
+    { url: 'https://answear.cz/p/acme-rukavice-damske-kozene-cerne-1000003', brand: 'Acme', name: 'Rukavice dámské kožené', color: 'černá', price_text: '3 699 Kč', size: 'M', sold_out: true, image_url: null, availability: 'sold_out' },
   ]);
 });
 
@@ -211,4 +211,28 @@ test('unavailableCards reads the title of wishlist products that have no link', 
     ...wishlistCards,
   ];
   assert.deepEqual(unavailableCards(raw, zalandoPage), [{ name: 'ZIP TROUSERS', color: 'black' }, { name: 'Vysoká obuv', color: 'black' }]);
+});
+
+test('sending the wishlist saves whether each product is in stock, and updates it next time', async () => {
+  const { server, call } = await wishlistApp();
+  const [hebo, top] = productCards(wishlistCards, zalandoPage); // HEBO is "Vyprodáno" on the card
+  const first = await call('POST', 'import-cards', { cards: [hebo, top] });
+  const ids = first.json.results.map((r) => r.id);
+  const items = (await call('GET', 'items')).json;
+  const view = (id) => items.find((i) => i.id === id);
+  assert.equal(view(ids[0]).sold_out, true);
+  assert.equal(view(ids[0]).best, null, 'a sold-out product has no cheapest shop');
+  assert.equal(view(ids[0]).last_price.final, 2665, 'its last price is still known');
+  assert.equal(view(ids[1]).sold_out, false);
+  assert.equal(view(ids[1]).sources[0].availability, 'available');
+  // Back in stock on the next send.
+  const again = await call('POST', 'import-cards', { cards: [{ ...hebo, sold_out: false, availability: 'available' }] });
+  assert.deepEqual([again.json.results[0].was, again.json.results[0].availability], ['sold_out', 'available']);
+  const after = (await call('GET', `items/${ids[0]}`)).json;
+  assert.equal(after.sold_out, false);
+  assert.equal(after.best.shop, 'Zalando');
+  // An unknown value from the page is ignored, not saved.
+  await call('POST', 'import-cards', { cards: [{ ...hebo, availability: 'maybe' }] });
+  assert.equal((await call('GET', `items/${ids[0]}`)).json.sources[0].availability, 'available');
+  server.close();
 });

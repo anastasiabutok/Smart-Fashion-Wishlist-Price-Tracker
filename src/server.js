@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb, createStore } from './db.js';
-import { rankSources, atOrBelowTarget } from './pricing.js';
+import { rankSources, atOrBelowTarget, allSoldOut } from './pricing.js';
 import { extractFromUrl, downloadImage, matchProduct, parsePrice, shopFromHost, fetchHtml, coloursMatch, coloursDiffer } from './extract.js';
 import { suggestMatches, pairKey, sameItemScore, searchQueries, typeWord, sameBrandAndType, googleQuery } from './match.js';
 import { SEARCHABLE_SHOPS, searchUrl, parseSearchResults } from './search.js';
@@ -98,6 +98,9 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
       sources: ranked,
       best: ranked.find((r) => r.cheapest) || null,
       at_target: atOrBelowTarget(ranked, item.target_price),
+      // Sold out at every shop it has: listed last, with its last price shown greyed out.
+      sold_out: allSoldOut(ranked),
+      last_price: ranked.find((r) => r.final != null) || null,
     };
   };
 
@@ -128,20 +131,22 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
               if (!name) throw new Error('no product name');
               const priceText = text(c.price_text, 50);
               const price = priceText && /Kč|CZK/i.test(priceText) ? parsePrice(priceText) : null;
-              // Already in the app: record today's price (this builds the price history) and remember
-              // that it is on the wishlist. Nothing else about the product is changed.
+              const availability = ['available', 'last_piece', 'sold_out'].includes(c.availability) ? c.availability : null;
+              // Already in the app: record today's price (this builds the price history), remember that
+              // it is on the wishlist, and whether it is in stock. Nothing else about the product changes.
               const existing = store.sourceByUrl(profile, link);
               if (existing) {
                 store.markFromWishlist(existing.id);
+                if (availability) store.setAvailability(existing.id, availability);
                 const changed = price != null && store.updatePrice(existing.id, price);
-                results.push({ url: link, status: changed ? 'price changed' : 'already in your list', old_price: existing.price, price });
+                results.push({ url: link, status: changed ? 'price changed' : 'already in your list', old_price: existing.price, price, availability, was: existing.availability });
                 continue;
               }
               const shop = shopFromHost(new URL(link).hostname) || 'Other';
               const imageUrl = await keepImage(text(c.image_url, 1000));
               if (alreadySaved(profile, link)) { await dropImage(imageUrl); results.push({ url: link, status: 'already in your list' }); continue; }
               const itemId = store.createItem(profile, { name, brand: text(c.brand), color: text(c.color), sizes: text(c.size, 100), image_url: imageUrl });
-              store.addSource(itemId, { shop, shop_type: shopType(shop), url: link, price, origin: 'wishlist' });
+              store.addSource(itemId, { shop, shop_type: shopType(shop), url: link, price, origin: 'wishlist', availability });
               results.push({ url: link, status: 'added', id: itemId, name, price, photo: Boolean(imageUrl) });
             } catch (e) {
               results.push({ url: link, status: 'failed', error: e.message || String(e) });
@@ -325,7 +330,7 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
               const src = store.sourcesFor(o.id).filter((s) => !have.has(s.shop));
               const other = { ...o, urls: src.map((s) => s.url) };
               if (!src.length || !sameItemScore(me, other)) return [];
-              return src.map((s) => ({ item_id: o.id, shop: s.shop, url: s.url, name: o.name, brand: o.brand, color: o.color, price: s.price, image_url: o.image_url, same_colour: Boolean(item.color && o.color && coloursMatch(item.color, o.color)) }));
+              return src.map((s) => ({ item_id: o.id, shop: s.shop, url: s.url, name: o.name, brand: o.brand, color: o.color, price: s.price, image_url: o.image_url, availability: s.availability, same_colour: Boolean(item.color && o.color && coloursMatch(item.color, o.color)) }));
             }).sort(byPrice);
             const queries = searchQueries(item);
             if (!queries.length) return send(res, 200, { query: '', shops: [], in_app: inApp, google_shopping: hasShoppingKey(), note: 'This product has no model name to search shops for (only words like "belt" or "bag").' });

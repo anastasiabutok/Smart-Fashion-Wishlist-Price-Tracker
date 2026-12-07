@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bestPrice, rankSources, ageLabel, atOrBelowTarget } from '../src/pricing.js';
+import { bestPrice, rankSources, ageLabel, atOrBelowTarget, allSoldOut } from '../src/pricing.js';
 
 const NOW = new Date('2026-11-09T12:00:00');
 const code22 = { shop: 'all', type: 'percent', value: 22, min_order: 1499, valid_to: '2026-12-31' };
@@ -58,4 +58,21 @@ test('target price badge', () => {
   assert.equal(atOrBelowTarget(ranked, 5000), true);
   assert.equal(atOrBelowTarget(ranked, 3000), false);
   assert.equal(atOrBelowTarget(ranked, null), false);
+});
+
+test('a sold-out shop is never the cheapest, is listed after buyable ones, and does not count for the target', () => {
+  const sources = [
+    { shop: 'Zalando', price: 4000, availability: 'sold_out' },
+    { shop: 'Answear', price: 5000, availability: 'last_piece' },
+    { shop: 'Farfetch', price: 6000, availability: null },
+  ];
+  const ranked = rankSources(sources, []);
+  assert.deepEqual(ranked.map((r) => [r.shop, Boolean(r.cheapest)]), [['Answear', true], ['Farfetch', false], ['Zalando', false]]);
+  assert.equal(atOrBelowTarget(ranked, 4500), false, 'only the sold-out shop is under the target');
+  assert.equal(atOrBelowTarget(ranked, 5000), true);
+  assert.equal(allSoldOut(ranked), false);
+  assert.equal(allSoldOut([{ availability: 'sold_out' }, { availability: 'sold_out' }]), true);
+  assert.equal(allSoldOut([]), false);
+  const onlyGone = rankSources([{ shop: 'Zalando', price: 4000, availability: 'sold_out' }], []);
+  assert.ok(!onlyGone.some((r) => r.cheapest), 'nothing is cheapest when nothing can be bought');
 });

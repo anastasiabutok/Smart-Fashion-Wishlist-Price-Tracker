@@ -49,6 +49,9 @@ export function openDb(path = 'data.sqlite') {
   // Only those can be removed when they disappear from the wishlist; shops added by hand never are.
   const sourceColumns = db.prepare('PRAGMA table_info(sources)').all().map((c) => c.name);
   if (!sourceColumns.includes('origin')) db.exec('ALTER TABLE sources ADD COLUMN origin TEXT');
+  // availability = 'available', 'last_piece' or 'sold_out' as the shop showed it on the last wishlist
+  // send (null when unknown). A sold-out shop is never the "cheapest".
+  if (!sourceColumns.includes('availability')) db.exec('ALTER TABLE sources ADD COLUMN availability TEXT');
   // Suggested same-item pairs the person said are not the same ("12-48": the two item ids, smaller first).
   db.exec('CREATE TABLE IF NOT EXISTS match_dismissed (profile TEXT NOT NULL, pair TEXT NOT NULL, PRIMARY KEY (profile, pair))');
   return db;
@@ -93,8 +96,8 @@ export function createStore(db) {
       return q('SELECT * FROM sources WHERE item_id = ?').all(itemId);
     },
     addSource(itemId, s) {
-      const r = q('INSERT INTO sources (item_id, shop, shop_type, url, price, currency, price_date, uncertain, origin) VALUES (?,?,?,?,?,?,?,?,?)')
-        .run(itemId, s.shop, s.shop_type ?? 'public', s.url ?? null, s.price ?? null, s.currency ?? 'CZK', s.price != null ? today() : null, s.uncertain ? 1 : 0, s.origin ?? null);
+      const r = q('INSERT INTO sources (item_id, shop, shop_type, url, price, currency, price_date, uncertain, origin, availability) VALUES (?,?,?,?,?,?,?,?,?,?)')
+        .run(itemId, s.shop, s.shop_type ?? 'public', s.url ?? null, s.price ?? null, s.currency ?? 'CZK', s.price != null ? today() : null, s.uncertain ? 1 : 0, s.origin ?? null, s.availability ?? null);
       const id = Number(r.lastInsertRowid);
       if (s.price != null) q('INSERT INTO price_history (source_id, price, date) VALUES (?,?,?)').run(id, s.price, today());
       return id;
@@ -111,6 +114,9 @@ export function createStore(db) {
     },
     markFromWishlist(sourceId) {
       q("UPDATE sources SET origin = 'wishlist' WHERE id = ?").run(sourceId);
+    },
+    setAvailability(sourceId, availability) {
+      q('UPDATE sources SET availability = ? WHERE id = ?').run(availability, sourceId);
     },
     // Records the price seen today. Returns true when it differs from the last known price.
     // The same price on a new day is recorded too, so the trend shows it stayed the same.

@@ -66,27 +66,112 @@ async function itemsView() {
   const banner = matches.length
     ? `<a class="card banner" href="#/matches">${matches.length} ${matches.length === 1 ? 'product looks' : 'products look'} like the same item at two shops. <u>Review</u></a>`
     : '';
-  // Products you can buy first; sold out everywhere at the bottom, under their own heading.
-  const card = (i) => {
+
+  // What the list shows; remembered between visits (only in this browser).
+  const saved = (() => { try { return JSON.parse(localStorage.getItem('itemsFilter')) || {}; } catch { return {}; } })();
+  const f = { q: '', shop: 'all', category: 'all', show: 'in_stock', sort: 'newest', ...saved };
+  const remember = () => { try { localStorage.setItem('itemsFilter', JSON.stringify(f)); } catch { /* private window */ } };
+
+  const shopsOf = (i) => [...new Set(i.sources.map((s) => s.shop))];
+  const priceOf = (i) => i.best?.final ?? i.last_price?.final ?? null;
+  const dropOf = (i) => (i.change && i.change.to < i.change.from ? i.change.from - i.change.to : 0);
+  const SHOW = {
+    in_stock: ['In stock', (i) => !i.sold_out],
+    all: ['Everything', () => true],
+    sold_out: ['Sold out', (i) => i.sold_out],
+    last_piece: ['Last piece', (i) => i.sources.some((s) => s.availability === 'last_piece')],
+    dropped: ['Price dropped', (i) => dropOf(i) > 0],
+    target: ['At target price', (i) => i.at_target],
+  };
+  const SORT = {
+    newest: ['Newest first', (a, b) => b.id - a.id],
+    cheap: ['Cheapest first', (a, b) => (priceOf(a) ?? Infinity) - (priceOf(b) ?? Infinity)],
+    expensive: ['Most expensive first', (a, b) => (priceOf(b) ?? -1) - (priceOf(a) ?? -1)],
+    brand: ['Brand A–Z', (a, b) => String(a.brand ?? '').localeCompare(String(b.brand ?? ''), 'cs')],
+    drop: ['Biggest price drop', (a, b) => dropOf(b) - dropOf(a)],
+  };
+  const CATEGORY_ORDER = ['Bags', 'Wallets', 'Belts', 'Shoes', 'Clothing', 'Lingerie, swim & nightwear', 'Accessories', 'Jewellery', 'Watches', 'Sunglasses', 'Other'];
+  if (!SHOW[f.show]) f.show = 'in_stock';
+  if (!SORT[f.sort]) f.sort = 'newest';
+
+  const plain = (s) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const matchesSearch = (i) => !f.q || plain(`${i.brand} ${i.name} ${i.color}`).includes(plain(f.q));
+  const count = (list, key) => list.reduce((m, x) => m.set(key(x), (m.get(key(x)) ?? 0) + 1), new Map());
+
+  const tile = (i) => {
     const b = i.best;
     const img = imgUrl(i.image_url);
-    const last = i.last_price;
-    const price = b ? money(b.final, b.currency) : i.sold_out && last ? `<span class="was">${money(last.final, last.currency)}</span>` : '–';
-    const note = b ? `cheapest at ${esc(b.shop)}${b.availability === 'last_piece' ? ' · last piece' : ''}` : i.sold_out ? `last seen at ${esc(last?.shop ?? '')}` : 'no prices yet';
-    return `<div class="card item${i.sold_out ? ' gone' : ''}">
-      <a href="#/item/${i.id}" class="item-link">
-      ${img ? `<img class="thumb" src="${esc(img)}" alt="" loading="lazy">` : '<div class="thumb"></div>'}
-      <div class="grow">
-        <div class="name">${esc(i.name)}${i.sold_out ? '<span class="badge sold">sold out</span>' : ''}</div>
-        <div class="mute">${esc([i.brand, i.color].filter(Boolean).join(' · '))}</div>
-        <div class="price">${price}${i.at_target ? '<span class="badge good">at target</span>' : ''}</div>
-        <div class="mute">${note}${i.sources.length > 1 ? ` · ${i.sources.length} shops` : ''}</div>
-      </div></a>
-      <a class="compare-btn" href="#/compare/${i.id}">${i.sold_out ? 'Find it elsewhere' : 'Compare prices'}</a></div>`;
+    const price = priceOf(i);
+    const drop = dropOf(i);
+    const lastPiece = b?.availability === 'last_piece';
+    return `<a class="tile${i.sold_out ? ' gone' : ''}" href="#/item/${i.id}">
+      <div class="tile-img">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : ''}
+        <div class="tile-flags">${i.sold_out ? '<span class="flag">sold out</span>' : ''}${lastPiece ? '<span class="flag warn">last piece</span>' : ''}${drop ? `<span class="flag good">▼ ${Math.round((drop / i.change.from) * 100)} %</span>` : ''}${i.at_target ? '<span class="flag good">at target</span>' : ''}</div></div>
+      <div class="tile-brand">${esc(i.brand ?? '')}</div>
+      <div class="tile-name">${esc(i.name)}</div>
+      <div class="tile-price">${price == null ? '–' : i.sold_out ? `<span class="was">${money(price)}</span>` : money(price)}${drop ? ` <span class="strike">${money(i.change.from)}</span>` : ''}</div>
+      <div class="tile-shop">${esc((b ?? i.last_price)?.shop ?? '')}${shopsOf(i).length > 1 ? ` · ${shopsOf(i).length} shops` : ''}</div>
+    </a>`;
   };
-  const buyable = items.filter((i) => !i.sold_out), gone = items.filter((i) => i.sold_out);
-  view.innerHTML = banner + buyable.map(card).join('')
-    + (gone.length ? `<h2 class="section-title">Sold out (${gone.length})</h2><p class="muted">Sold out at every shop you track them at. Prices are the last ones seen.</p>${gone.map(card).join('')}` : '');
+
+  view.innerHTML = `${banner}
+    <div class="filters">
+      <input id="f-q" type="search" placeholder="Search brand or product" value="${esc(f.q)}" autocomplete="off">
+      <div class="chips scroll" id="f-shop"></div>
+      <div class="chips scroll" id="f-cat"></div>
+      <div class="two">
+        <select id="f-show" aria-label="Show">${Object.entries(SHOW).map(([k, [label]]) => `<option value="${k}"${k === f.show ? ' selected' : ''}>${label}</option>`).join('')}</select>
+        <select id="f-sort" aria-label="Sort">${Object.entries(SORT).map(([k, [label]]) => `<option value="${k}"${k === f.sort ? ' selected' : ''}>${label}</option>`).join('')}</select>
+      </div>
+      <div class="mute" id="f-count"></div>
+    </div>
+    <div id="f-results"></div>`;
+
+  const chip = (group, value, label, n) => `<button type="button" class="chip${f[group] === value ? ' on' : ''}" data-group="${group}" data-value="${esc(value)}">${esc(label)}${n != null ? ` <span>${n}</span>` : ''}</button>`;
+  const render = () => {
+    remember();
+    // Counts on the chips follow the search and the "Show" choice, so they match what you would see.
+    const base = items.filter((i) => matchesSearch(i) && SHOW[f.show][1](i));
+    const inShop = base.filter((i) => f.shop === 'all' || shopsOf(i).includes(f.shop));
+    const shopCounts = new Map();
+    for (const i of base) for (const s of shopsOf(i)) shopCounts.set(s, (shopCounts.get(s) ?? 0) + 1);
+    const catCounts = count(inShop, (i) => i.category);
+    view.querySelector('#f-shop').innerHTML = chip('shop', 'all', 'All shops', base.length)
+      + [...shopCounts].sort((a, b) => b[1] - a[1]).map(([s, n]) => chip('shop', s, s, n)).join('');
+    view.querySelector('#f-cat').innerHTML = chip('category', 'all', 'All', inShop.length)
+      + CATEGORY_ORDER.filter((c) => catCounts.get(c)).map((c) => chip('category', c, c, catCounts.get(c))).join('');
+    const shown = inShop.filter((i) => f.category === 'all' || i.category === f.category).sort(SORT[f.sort][1]);
+    view.querySelector('#f-count').textContent = `${shown.length} ${shown.length === 1 ? 'product' : 'products'}`;
+    const results = view.querySelector('#f-results');
+    if (!shown.length) {
+      results.innerHTML = `<p class="empty">Nothing matches.${f.show === 'in_stock' ? '<br>Try “Everything” to include sold-out products.' : ''}</p>`;
+      return;
+    }
+    if (f.category !== 'all') {
+      results.innerHTML = `<div class="grid">${shown.map(tile).join('')}</div>`;
+      return;
+    }
+    // All categories: one section each, the first six products and a button for the rest.
+    results.innerHTML = CATEGORY_ORDER.map((c) => {
+      const inCat = shown.filter((i) => i.category === c);
+      if (!inCat.length) return '';
+      return `<section class="cat"><div class="cat-head"><h2>${esc(c)} <span class="mute">${inCat.length}</span></h2>${inCat.length > 6 ? `<button type="button" class="link" data-group="category" data-value="${esc(c)}">Show all</button>` : ''}</div>
+        <div class="grid">${inCat.slice(0, 6).map(tile).join('')}</div></section>`;
+    }).join('');
+  };
+
+  view.onclick = (e) => {
+    const b = e.target.closest('[data-group]');
+    if (!b) return;
+    f[b.dataset.group] = b.dataset.value;
+    if (b.dataset.group === 'shop') f.category = 'all';
+    render();
+    if (b.closest('#f-results')) view.querySelector('.filters').scrollIntoView({ behavior: 'smooth' });
+  };
+  view.querySelector('#f-q').oninput = (e) => { f.q = e.target.value; render(); };
+  view.querySelector('#f-show').onchange = (e) => { f.show = e.target.value; render(); };
+  view.querySelector('#f-sort').onchange = (e) => { f.sort = e.target.value; render(); };
+  render();
 }
 
 // The shop's stock, as it showed on the last wishlist send.
@@ -497,6 +582,9 @@ async function route() {
   document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.nav === (['item', 'matches', 'compare'].includes(page) ? 'items' : page)));
   profileBtn.textContent = profile();
   view.onclick = null;
+  // The Items grid may use a wider screen; other pages stay narrow and readable.
+  const isList = !['item', 'add', 'import', 'codes', 'matches', 'compare'].includes(page);
+  view.classList.toggle('wide', isList);
   try {
     if (page === 'item') await itemView(id);
     else if (page === 'add') addView();

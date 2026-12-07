@@ -68,6 +68,27 @@ export function googleQuery(p) {
   return words.join(' ').replace(/\s+/g, ' ').trim();
 }
 
+// Category for browsing the list, from the name and the shop links (Zalando and Answear links contain
+// the type in Czech: "-kabelka-", "-pletene-saty-"). In this order: a "Kira Croc Mini Top" bag is a
+// bag, not a top.
+const CATEGORIES = [
+  ['Bags', 'kabelka kabelky taska tasky tasticka batoh ledvinka kufr psanicko bag bags handbag tote crossbody shopper hobo clutch satchel kosikova'],
+  ['Wallets', 'penezenka penezenky wallet pouzdro klicenka cardholder'],
+  ['Belts', 'pasek opasek belt'],
+  ['Shoes', 'boty obuv baleriny tenisky sneakers sandaly sandal pantofle zabky lodicky kozacky kotnikove mokasiny polobotky loafers espadrilky slides pumps boots shoes'],
+  ['Watches', 'hodinky watch watches'],
+  ['Sunglasses', 'bryle sunglasses'],
+  ['Jewellery', 'naramek nausnice nahrdelnik prsten retizek sperk bracelet earrings necklace ring'],
+  ['Accessories', 'sala satek rukavice palcaky cepice klobouk ksiltovka celenka kukla kravata scarf gloves hat cap balaclava'],
+  ['Lingerie, swim & nightwear', 'pyzamo pyzamovy pyzamova podprsenka podprsenky kalhotky tanga boxerky bikiny bikin plavky ponozky puncochy podkolenky zupan bra'],
+  ['Clothing', 'saty svetr kalhoty bunda sukne dziny bluza tricko triko polotricko top kosile kosilova halenka mikina kardigan kabat kratasy sortky legin vesta overal sako blejzr tilko body dress sweater trousers jeans jacket skirt shirt blouse coat cardigan knit tee leg legging leginy rolak trenckot'],
+];
+export const CATEGORY_ORDER = [...CATEGORIES.map(([c]) => c), 'Other'];
+export function productCategory(p) {
+  const words = new Set(norm(typeText(p)).split(' '));
+  return CATEGORIES.find(([, list]) => list.split(' ').some((w) => words.has(w)))?.[0] ?? 'Other';
+}
+
 // The product type in English, for search words ("belt"), or '' when unknown.
 const TYPE_WORD = { belt: 'belt', bag: 'bag', wallet: 'wallet', watch: 'watch', glasses: 'sunglasses', shoes: 'shoes', gloves: 'gloves', scarf: 'scarf' };
 export function typeWord(p) {

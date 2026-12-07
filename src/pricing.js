@@ -62,5 +62,22 @@ export function atOrBelowTarget(ranked, target) {
   return ranked.some((r) => r.final != null && !soldOut(r) && r.final <= target);
 }
 
+// The most recent price change of a product: per shop, the last reading against the one before it that
+// was different. Returns the biggest drop (or, without drops, the biggest rise) as { shop, from, to, date }.
+export function latestChange(history) {
+  const byShop = new Map();
+  for (const h of history) (byShop.get(h.shop) ?? byShop.set(h.shop, []).get(h.shop)).push(h);
+  let best = null;
+  for (const [shop, list] of byShop) {
+    const last = list[list.length - 1];
+    const before = [...list].reverse().find((h) => h.price !== last.price);
+    if (!before) continue;
+    const c = { shop, from: before.price, to: last.price, date: last.date };
+    const size = (x) => x.from - x.to; // drops are positive
+    if (!best || (size(c) > 0 && (size(best) <= 0 || size(c) > size(best))) || (size(best) < 0 && size(c) < 0 && size(c) < size(best))) best = c;
+  }
+  return best;
+}
+
 // Sold out everywhere it is known; unknown stock counts as available.
 export const allSoldOut = (sources) => sources.length > 0 && sources.every(soldOut);

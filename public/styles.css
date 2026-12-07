@@ -53,3 +53,38 @@ button.link { border:0; background:none; color:var(--mute); text-decoration:unde
 .was { color:var(--mute); text-decoration:line-through; font-weight:600; }
 .section-title { margin-top:28px; }
 .row.gone { opacity:.6; }
+
+/* Items page: filters, category sections and a photo grid */
+main.wide { max-width:1080px; }
+.filters { background:var(--bg); padding:4px 0 10px; margin-bottom:6px; border-bottom:1px solid var(--line); }
+@media (min-width:700px) { .filters { position:sticky; top:57px; z-index:1; } }
+.filters input[type=search] { margin:0 0 8px; }
+.filters select { margin:0; padding:9px 10px; font-size:14px; }
+.filters .two { margin-top:6px; }
+.chips { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0; }
+.chips.scroll { flex-wrap:nowrap; overflow-x:auto; padding-bottom:4px; scrollbar-width:none; }
+.chips.scroll::-webkit-scrollbar { display:none; }
+.chip { flex:none; border:1px solid var(--line); background:var(--card); color:var(--fg); border-radius:999px; padding:6px 12px; font-size:14px; cursor:pointer; white-space:nowrap; }
+.chip span { color:var(--mute); margin-left:2px; }
+.chip.on { background:var(--fg); color:var(--bg); border-color:var(--fg); }
+.chip.on span { color:inherit; opacity:.7; }
+#f-count { margin-top:6px; }
+.cat { margin:18px 0 6px; }
+.cat-head { display:flex; justify-content:space-between; align-items:baseline; }
+.cat-head h2 { margin:0 0 10px; }
+.cat-head h2 .mute { font-weight:400; }
+.grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:14px 12px; }
+.tile { display:block; color:inherit; text-decoration:none; min-width:0; }
+.tile-img { position:relative; aspect-ratio:3/4; border-radius:12px; overflow:hidden; background:#fff; border:1px solid var(--line); }
+.tile-img img { width:100%; height:100%; object-fit:contain; display:block; }
+.tile-flags { position:absolute; left:6px; top:6px; display:flex; flex-direction:column; gap:4px; align-items:flex-start; }
+.flag { font-size:11px; font-weight:600; padding:2px 7px; border-radius:999px; background:#fffffff0; color:#555; border:1px solid #ddd; text-transform:uppercase; letter-spacing:.03em; }
+.flag.warn { color:#9a6700; border-color:#e5c76b; }
+.flag.good { color:#1a7f37; border-color:#9fd5ad; }
+.tile-brand { margin-top:8px; font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:var(--mute); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.tile-name { font-size:14px; font-weight:600; line-height:1.3; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.tile-price { margin-top:3px; font-weight:700; }
+.tile-price .strike { font-size:12px; margin-left:4px; }
+.tile-shop { font-size:12px; color:var(--mute); }
+.tile.gone .tile-img img { filter:grayscale(1); opacity:.55; }
+@media (min-width:700px) { .grid { grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); } }

@@ -4,9 +4,9 @@ import { randomBytes } from 'node:crypto';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb, createStore } from './db.js';
-import { rankSources, atOrBelowTarget, allSoldOut } from './pricing.js';
+import { rankSources, atOrBelowTarget, allSoldOut, latestChange } from './pricing.js';
 import { extractFromUrl, downloadImage, matchProduct, parsePrice, shopFromHost, fetchHtml, coloursMatch, coloursDiffer } from './extract.js';
-import { suggestMatches, pairKey, sameItemScore, searchQueries, typeWord, sameBrandAndType, googleQuery } from './match.js';
+import { suggestMatches, pairKey, sameItemScore, searchQueries, typeWord, sameBrandAndType, googleQuery, productCategory } from './match.js';
 import { SEARCHABLE_SHOPS, searchUrl, parseSearchResults } from './search.js';
 import { GOOGLE_SHOPPING, hasShoppingKey, searchGoogleShopping, productStores, shoppingPageUrl } from './shopping.js';
 
@@ -267,7 +267,11 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
         if (kind === 'items') {
           if (!id && method === 'GET') {
             const codes = store.listCodes(profile);
-            return send(res, 200, store.listItems(profile).map((i) => itemView(i, codes)));
+            // For browsing: category (from the name and shop links) and the latest price change.
+            return send(res, 200, store.listItems(profile).map((i) => {
+              const v = itemView(i, codes);
+              return { ...v, category: productCategory({ ...i, urls: v.sources.map((s) => s.url) }), change: latestChange(store.historyFor(i.id)) };
+            }));
           }
           if (!id && method === 'POST') {
             const b = await readBody(req);

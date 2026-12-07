@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bestPrice, rankSources, ageLabel, atOrBelowTarget, allSoldOut } from '../src/pricing.js';
+import { bestPrice, rankSources, ageLabel, atOrBelowTarget, allSoldOut, latestChange } from '../src/pricing.js';
 
 const NOW = new Date('2026-11-09T12:00:00');
 const code22 = { shop: 'all', type: 'percent', value: 22, min_order: 1499, valid_to: '2026-12-31' };
@@ -75,4 +75,16 @@ test('a sold-out shop is never the cheapest, is listed after buyable ones, and d
   assert.equal(allSoldOut([]), false);
   const onlyGone = rankSources([{ shop: 'Zalando', price: 4000, availability: 'sold_out' }], []);
   assert.ok(!onlyGone.some((r) => r.cheapest), 'nothing is cheapest when nothing can be bought');
+});
+
+test('latest price change: biggest drop across shops, or the rise when nothing dropped', () => {
+  assert.equal(latestChange([]), null);
+  assert.equal(latestChange([{ shop: 'Zalando', price: 100, date: '2026-12-01' }, { shop: 'Zalando', price: 100, date: '2026-12-02' }]), null, 'no change');
+  assert.deepEqual(latestChange([
+    { shop: 'Zalando', price: 14050, date: '2026-11-09' }, { shop: 'Zalando', price: 11943, date: '2026-12-07' },
+    { shop: 'Answear', price: 5000, date: '2026-11-09' }, { shop: 'Answear', price: 4900, date: '2026-12-07' },
+  ]), { shop: 'Zalando', from: 14050, to: 11943, date: '2026-12-07' });
+  assert.deepEqual(latestChange([{ shop: 'Answear', price: 3000, date: '2026-12-01' }, { shop: 'Answear', price: 3300, date: '2026-12-07' }]), { shop: 'Answear', from: 3000, to: 3300, date: '2026-12-07' });
+  // The last change counts, compared with the previous different price.
+  assert.deepEqual(latestChange([{ shop: 'Z', price: 100, date: 'a' }, { shop: 'Z', price: 80, date: 'b' }, { shop: 'Z', price: 80, date: 'c' }]), { shop: 'Z', from: 100, to: 80, date: 'c' });
 });

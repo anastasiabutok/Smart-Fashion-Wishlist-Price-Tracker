@@ -4,7 +4,7 @@ import http from 'node:http';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { suggestMatches, pairKey } from '../src/match.js';
+import { suggestMatches, pairKey, productCategory, CATEGORY_ORDER } from '../src/match.js';
 import { openDb, createStore } from '../src/db.js';
 import { createApp } from '../src/server.js';
 
@@ -75,4 +75,17 @@ test('"Not the same" hides a pair for good', async (t) => {
 test('a different model number is a different item', () => {
   const b26 = { id: 11, brand: 'Coach', name: 'Baguette kabelka dámská kožená Brooklyn Shoulder Bag 26', color: 'černá', shops: ['Answear'] };
   assert.deepEqual(suggestMatches([brooklynZ, b26]), []);
+});
+
+test('categories come from the name and the shop links (Czech type words)', () => {
+  const cat = (name, url) => productCategory({ name, urls: [url] });
+  assert.equal(cat('ROMY TOTE', 'https://www.zalando.cz/tory-burch-romy-tote-velka-kabelka-dark-cocoa-t0751h0vv-o11.html'), 'Bags');
+  assert.equal(cat('Kožená kabelka Tory Burch Kira Croc Mini Top', 'https://answear.cz/p/kira'), 'Bags', 'a bag called "Top" is a bag');
+  assert.equal(cat('HEBO', 'https://www.zalando.cz/vivienne-westwood-hebo-jednoduche-tricko-white-vw921d00y-a11.html'), 'Clothing');
+  assert.equal(cat('SIONA', 'https://www.zalando.cz/by-malene-birger-siona-sortky-blackwhite-by121s00i-c11.html'), 'Clothing');
+  assert.equal(cat('Oboustranný pásek dámský kožený', 'https://answear.cz/p/x'), 'Belts');
+  assert.equal(cat('Polobotky', 'https://www.zalando.cz/tory-burch-polobotky-perfect-black-t0711e03d-q11.html'), 'Shoes');
+  assert.equal(cat('GO CRUSH STRING 3 PACK', 'https://www.zalando.cz/sloggi-go-crush-3-pack-tanga-cameo-brown-sl281r0up-o11.html'), 'Lingerie, swim & nightwear');
+  assert.equal(cat('THE ALL DAY SLIM BOTTLE', 'https://www.zalando.cz/stanley-all-day-slim-bottle-sportovni-lahev.html'), 'Other');
+  assert.equal(CATEGORY_ORDER.at(-1), 'Other');
 });

@@ -82,19 +82,28 @@ async function itemsView() {
   }).join('');
 }
 
+const dayLabel = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric', year: 'numeric' });
+
+// Prices are recorded each time a wishlist is sent (or a price is entered): one reading per shop per
+// day, plus one whenever the price changes. The line needs readings from two different days.
 function trendSvg(history) {
-  if (history.length < 2) return '<p class="mute">Trend appears after at least two price readings.</p>';
+  if (!history.length) return '<p class="mute">No price recorded yet.</p>';
   // One point per date: the lowest price read that day.
   const byDate = new Map();
   for (const h of history) byDate.set(h.date, Math.min(byDate.get(h.date) ?? Infinity, h.price));
   const pts = [...byDate.entries()];
-  if (pts.length < 2) return '<p class="mute">Trend appears once prices are read on different days.</p>';
+  const readings = `<div class="readings">${history.slice(-8).reverse().map((h) => `<div class="row"><span class="mute">${esc(dayLabel(h.date))} · ${esc(h.shop)}</span><span>${money(h.price)}</span></div>`).join('')}</div>`;
+  if (pts.length < 2) {
+    return `<p class="mute">Tracking since ${esc(dayLabel(pts[0][0]))}: ${history.length} ${history.length === 1 ? 'reading' : 'readings'}, all on that day. The line appears once a price is read on another day: send your wishlist again on a later day (each send records today's price).</p>${readings}`;
+  }
   const ys = pts.map((p) => p[1]);
   const lo = Math.min(...ys), hi = Math.max(...ys), span = hi - lo || 1;
   const line = pts.map(([, y], i) => `${(i / (pts.length - 1)) * 300},${70 - ((y - lo) / span) * 60}`).join(' ');
+  const first = pts[0][1], last = pts[pts.length - 1][1];
+  const change = last === first ? 'no change' : `${last < first ? '▼' : '▲'} ${money(Math.abs(last - first))} since ${dayLabel(pts[0][0])}`;
   return `<svg class="trend" viewBox="0 0 300 80" preserveAspectRatio="none" role="img" aria-label="Price trend">
     <polyline points="${line}" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
-    <div class="mute">Lowest read: ${money(lo)} · highest: ${money(hi)} (own readings only)</div>`;
+    <div class="mute">${change} · lowest ${money(lo)} · highest ${money(hi)} · ${pts.length} days</div>${readings}`;
 }
 
 const SHOP_SITES = [['Zalando', 'zalando.cz'], ['Answear', 'answear.cz'], ['AboutYou', 'aboutyou.cz'], ['Farfetch', 'farfetch.com'], ['Mytheresa', 'mytheresa.com'], ['Net-a-Porter', 'net-a-porter.com'], ['SSENSE', 'ssense.com'], ['Shopbop', 'shopbop.com'], ['LuisaViaRoma', 'luisaviaroma.com']].map(([name, domain]) => ({ name, domain }));

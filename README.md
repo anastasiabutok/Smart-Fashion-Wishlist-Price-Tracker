@@ -1,12 +1,49 @@
-# Price Tracker (MVP 1)
+# Smart Fashion Wishlist & Price Tracker
 
-Mobile-first web app (installable PWA) that compares one item across shops, applies your best discount code and sorts shops from cheapest. Spec: `SPEC.md`.
+A personal, mobile-first web app (installable PWA) for someone with hundreds of products on wishlists in several online shops. It keeps every wishlist in one place, tracks prices over time, finds the same item in other shops, shows what it really costs delivered to the Czech Republic, and emails when a price is worth acting on.
+
+Built in four stages (MVPs). The original brief is in `SPEC.md`, with the scope of each stage.
+
+## What it does
+
+### MVP 1: Manual price tracker (November 2026)
+*Where is this item cheapest right now?*
+- Products with several shops each: shop, link, price, date the price was read ("2 days ago"). Shops are cheapest first, the cheapest highlighted.
+- Discount codes per shop or for all shops (percent or fixed, minimum order, valid until); the best single code is applied.
+- Paste a product link and the name, brand, colour, sizes, price and photo are filled in (pages with standard product data, such as Zalando and Answear). Photos from the phone or gallery.
+- Import page: paste many links at once. On a product, paste another shop's link to add that shop; a match that differs in brand, name or colour is marked "uncertain".
+- Prices in another currency are converted to CZK at the Czech National Bank's daily rate.
+- Target price per product with an "at target" label. Separate profiles per person.
+
+### MVP 2: Wishlist sync (December 2026)
+*What is on my wishlists, and what did it cost before?*
+- Chrome extension (`extension/`) that sends a whole wishlist with one click: **Zalando**, **Answear** and **Shopbop** ("My Hearts"). It reads brand, name, price, usual price, photo, and on Zalando and Answear also colour and your size, from the wishlist cards, so the shops are not asked for each product. Only products on the wishlist itself are sent, never "recently viewed" or suggestions.
+- Sending again records today's prices (price history and trend chart) and lists products no longer on the wishlist; they are removed only when you click Remove.
+- Labels for **sold out** (never counted as cheapest), **last piece** and **sale −X %** (the shop's own usual price).
+- **Daily check**: once a day, while Chrome is open, the extension opens each wishlist in a background tab and saves today's prices.
+- Shopbop's dollar prices count as changed only when the dollar price changes, not when the exchange rate moves.
+
+### MVP 3: Compare across shops (December 2026)
+*Is it cheaper somewhere else?*
+- **Same item?** page: suggests products in your list that are the same item at two shops (brand, model name, colours that do not clash); confirmed pairs become one product with both shops' prices and history.
+- **Compare prices** on every product: all shops that have it, cheapest first. Zalando and Answear are searched directly; many more shops (Farfetch, Mytheresa, Tory Burch, Sportofino…) come from **Google Shopping** for the Czech Republic.
+- Only the same version counts as a match: another size, material or bag style of the same model line (Romy Small, Romy Suede, Romy Bauletto against a Romy Tote) is listed under "Similar" with the reason; other colours are listed apart; "colour not stated" when a title gives none.
+- A shop found via Google opens the shop's own product page, not Google's.
+- **Delivered price to the Czech Republic**: the list is sorted by price + delivery, and for shops outside the EU an estimate of customs duty (€3 per item up to €150 since July 2026, about 12 % above), 21 % import VAT and the courier's fee. The **Delivery** page shows and corrects each shop's details.
+
+### MVP 4: Organise and alert (December 2026)
+*Tell me when it matters.*
+- **Items** page: photo grid grouped by category, shop and category filters, filters such as on sale, cheaper in the last 2 days, last piece, at target, and sorting.
+- **Target-price email** when a shop you can buy from reaches your target.
+- **Watch list** (★, up to 10 products): compared across all shops automatically, with an email when another shop's delivered price beats yours or reaches the target.
+- **Weekly email**: products 20 % or more cheaper than a week before, and products newly on sale by 20 % or more.
+- **Search budget**, so the free Google Shopping plan (250 searches a month) lasts: one search per Compare click, results saved for 7 days, 150 a month for the watch list, a counter on the **Alerts** page.
 
 ## Run
 Requires Node 22.5+ (uses built-in `node:sqlite`, no npm install needed).
 
     npm start        # http://localhost:3000 (PORT, DB_PATH env vars optional)
-    npm test
+    npm test         # 104 automated tests
 
 On a phone on the same Wi-Fi open `http://<computer-ip>:3000` and use "Add to Home Screen".
 
@@ -19,26 +56,35 @@ The app can run as a login service (launchd agent), so it starts when you log in
 
 While the service runs, `npm start` cannot also use port 3000. To remove auto-start for good, stop it and delete the .plist file.
 
-### More shops in "Compare prices" (Google Shopping)
-Zalando and Answear are searched directly. Many more shops (Farfetch, Mytheresa, Vitkac…) come from Google Shopping for the Czech Republic through [SerpApi](https://serpapi.com) (free: 250 searches a month). To make that last: a Compare prices click uses at most 1 search, and its result is saved for 7 days (also across restarts), so opening it again is free; "Refresh (1 search)" searches again, and when nothing exact was found "Search harder (up to 3 searches)" tries a second wording and Google's own product page. A shop link found via Google is looked up once and then kept. The watch list has its own budget of 150 searches a month: checks are spaced to fit (daily with few starred items, about every 2 days with 10), and an item where no other shop was found 3 times in a row is checked weekly. The Alerts page shows the searches used this month. Create a free SerpApi account, copy `.env.example` to `.env` and put your key after `SERPAPI_KEY=`, then restart `npm start`. `.env` stays on your computer and is never committed. Without a key the app works as before. Google often gives only a link to its own product page; clicking such a shop in Compare prices opens the shop's own page instead (the app looks it up on Google's page for that product: one search per product, only when clicked), and "add to item" saves the shop's link.
+### Browser extension
+Install and use it as described in `extension/README.md`. When the app runs somewhere other than localhost, add its address to `host_permissions` in the manifest.
 
-### Target-price emails (Resend)
-On a product, set a target price and your email ("Email me at" is shared by all your targets). When a shop you can buy from is at or below the target after a wishlist send, a price update or adding a shop, the app emails you once; it emails again only if the price falls further, or after it went back above the target. Sold-out shops never count. Emails go through [Resend](https://resend.com) (free: 3,000 a month): create a free account with the email address you want alerts at, create an API key, put it after `RESEND_API_KEY=` in `.env`, and restart the app. Without your own domain, Resend only delivers to your account's own address, so use that address in the app. Without a key the target and its "at target" label still work, just no emails.
+### Keys (optional, in `.env`)
+Copy `.env.example` to `.env`, put the keys after the `=`, and restart the app. `.env` stays on your computer and is never committed. Without keys the app works, just without these two features.
 
-### Watch list and weekly email (Alerts page)
-- Star up to 10 products ("☆ Watch other shops" on a product). While the app runs, each is compared across all shops, spaced so the watch list's 150 Google searches a month last (one search per check; see Google Shopping above). You get an email when another shop's delivered price is more than 3 % below what you can buy it for now, or reaches your target; the same offer is not emailed twice. Checks stop while fewer than 40 Google searches are left that month, so you keep some for your own clicks. Clicking Compare prices on a starred product counts as its check. The Items page has filters "★ Watched in other shops" and "Cheaper in another shop".
-- Weekly email (on by default, switch off on the Alerts page): products at least 20 % cheaper than a week before, and products newly on sale by 20 % or more (each sale once). The first one comes a week after it starts; a week with nothing new sends nothing.
-- Both need the email address and the Resend key (see above); results show in the app without them. Links in the emails point to `APP_URL` (default http://localhost:3000).
+- `SERPAPI_KEY`: Google Shopping in Compare prices and the watch list, through [SerpApi](https://serpapi.com) (free: 250 searches a month). How searches are spent:
+  - A Compare prices click uses at most 1 search. Its result is saved for 7 days (also across restarts), so opening it again is free. "Refresh (1 search)" searches again; when nothing exact was found, "Search harder (up to 3 searches)" tries a second wording and Google's own product page.
+  - Clicking a shop found via Google looks up its own page once (1 search), then the link is kept; "add to item" saves that link.
+  - The watch list has its own 150 searches a month: checks are spaced to fit (daily with few starred products, about every 2 days with 10), an item where no other shop was found 3 times in a row is checked weekly, and checks pause while fewer than 40 searches are left on the plan.
+- `RESEND_API_KEY`: emails through [Resend](https://resend.com) (free: 3,000 a month). Create the account with the address you want alerts at: without your own domain, Resend only delivers to that address. Save the same address under "Email me at" on any product. Links in emails point to `APP_URL` (default http://localhost:3000).
 
-## Known limits (MVP 1)
-- Paste a product link and the app tries to fill in name, brand, colour, sizes, price and photo (works on pages that expose standard product data, e.g. Zalando; may fail on shops that block automated requests, then fill in by hand). Shops needing a login (Zalando Lounge, BestSecret) cannot be read this way.
-- Whole wishlist: install the browser extension in `extension/` (see its README), open your wishlist, click it. On Zalando, Answear and Shopbop (My Hearts) the extension reads brand, name, price and photo (on Zalando and Answear also colour and your chosen size) from the wishlist cards; Shopbop's dollar prices are converted to CZK and count as changed only when the dollar price changes, so the shop is not asked for each product. Only products on the wishlist itself are sent (cards with a "remove from wishlist" button); recently viewed or suggested products never are, and a page without a wishlist sends nothing. Sending again updates the price of products already in your list (this builds the price history). Afterwards the extension lists products from that shop's wishlist that are no longer on it and removes them only if you click Remove; shops you added by hand for comparison, and wishlist products the shop shows as unavailable, are never offered. When the app runs somewhere other than localhost, add its address to `host_permissions` in the manifest.
-- Import page: paste many links at once, each becomes an item.
-- On an item, paste a link from another shop to add it as a source; the price is read, and the match is flagged "uncertain" if brand, name or colour differ. Search links per shop are provided (Google site search), the app does not search shops by itself.
-- Daily price check: the extension opens each wishlist you sent before once a day in a background tab (Chrome must be open and you signed in to the shop) and saves today's prices, which also sends target-price emails. It removes nothing on its own. Other shops' prices are entered by hand or added from Compare prices; no push notifications yet.
-- Profiles are a name, not a login: anyone who types the same name sees that profile. Add real auth before hosting it publicly.
-- A link priced in another currency (e.g. Shopbop in USD) is converted to CZK once, when added, at the Czech National Bank's daily rate. Shipping, customs and card fees are not included. If no rate is available the price is left for you to enter by hand. Prices typed by hand are treated as CZK.
+## Email rules
+- **Target price**: emailed once when a shop you can buy from is at or below the target; again only if it falls further, or after it went back above. Sold-out shops never count.
+- **Watch list**: emailed when another shop's delivered price is more than 3 % below what you can buy it for now, or reaches your target; the same offer is never emailed twice.
+- **Weekly email** (switch on the Alerts page): the first one comes a week after it starts; a week with nothing new sends nothing; each sale is mentioned once.
+
+## Known limits
+- Runs on your own computer. Profiles are a name, not a login: anyone who types the same name sees that profile. Add real authentication before hosting it publicly.
+- Wishlists: only Zalando, Answear and Shopbop can be imported. The daily check needs Chrome open and you signed in to the shops. Shopbop cards show no colour or size.
+- Reading a pasted link may fail on shops that block automated requests; then fill in by hand. Shops needing a login (Zalando Lounge, BestSecret) cannot be read.
+- Shops searched directly: Zalando and Answear only. AboutYou, Mytheresa, Net-a-Porter and SSENSE forbid automated search in their robots.txt, and Farfetch, Net-a-Porter, SSENSE and LuisaViaRoma block it; those come only via Google Shopping. "Open on Lyst" opens Lyst in your own browser (its terms do not allow automated reading).
+- Matching reads product titles, not photos: a result titled only "Romy tote" in another colour can still be listed; check the photo when it says "colour not stated".
+- Delivery fees are filled in only where a shop's own page confirmed them; others show "delivery ?" until you enter them. Customs is an estimate with one clothing rate. Delivery country is the Czech Republic only.
 - Only the single best discount code is applied (no stacking).
-- Same item at two shops: the app suggests products that may be the same item (same brand, a shared model name such as "Perry" or "Brooklyn 39", colours that do not clash) on a "Same item?" page linked from Items. "Same item" combines them into one product with both shops' prices and history; "Not the same" hides the pair for good. Nothing is combined without your click.
-- Compare prices: every product has a "Compare prices" button. It lists all shops that have the item, cheapest first: the shops already on the product plus what one search on Zalando and Answear finds (brand + model name; a different model number such as Brooklyn 26 vs 39, or a clashing colour, is not a match). The same model in other colours is listed apart. "add to item" saves a found shop's price on the product. The list is sorted by the price delivered to the Czech Republic: the shop's delivery fee (Google's figure for that offer, the shop's own rule, or what you entered) and, for shops outside the EU, an estimate of customs duty (€3 per item up to €150 since July 2026, about 12 % above), 21 % import VAT and the courier's clearance fee. "delivery ?" means the fee is not known; enter it on the Delivery page, which also lists what the app knows per shop with a link to the shop's delivery page.
-- Other shops: the app only searches Zalando and Answear itself. AboutYou, Mytheresa, Net-a-Porter and SSENSE forbid automated search in their robots.txt, and Farfetch, Net-a-Porter, SSENSE and LuisaViaRoma block the app. "Open on Lyst" opens Lyst, which lists the item at many of those shops, in your own browser; paste a cheaper shop's link into the link field. Lyst's terms do not allow the app to read Lyst automatically; that needs the official Lyst API (requested). A pasted link from any shop is added under its web address; when a shop blocks reading the page, type the price in "Add a shop", where the link is filled in.
+- Alerts are emails; no push notifications.
+
+## Next (ideas, not built)
+- Use it away from home: hosting and a real login.
+- More shops' wishlists.
+- Customs duty per product type (shoes, bags), and a choice of delivery country.
+- Delivery fees for more shops.

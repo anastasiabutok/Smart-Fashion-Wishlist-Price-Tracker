@@ -393,6 +393,18 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
           const cards = (Array.isArray(b.cards) ? b.cards : []).slice(0, 50);
           if (!cards.length) return send(res, 400, { error: 'No products to import' });
           const text = (v, max = 200) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
+          // "4 990 Kč", or another currency ("$174.00" at Shopbop) converted at the Czech National Bank's
+          // rate. No rate means no price, never a wrong one. { czk, amount?, currency? } or null.
+          let rates;
+          const CUR = [[/Kč|CZK/i, 'CZK'], [/€|EUR/i, 'EUR'], [/£|GBP/i, 'GBP'], [/zł|PLN/i, 'PLN'], [/\$|USD/i, 'USD']];
+          const money = async (t) => {
+            const currency = t && CUR.find(([re]) => re.test(t))?.[1];
+            const amount = currency ? parsePrice(t) : null;
+            if (amount == null) return null;
+            if (currency === 'CZK') return { czk: amount };
+            rates ??= (await (ratesFn ?? czkRates)().catch(() => null)) ?? {};
+            return { czk: rates[currency] ? Math.round(amount * rates[currency]) : null, amount, currency };
+          };
           const results = [];
           for (const c of cards) {
             const link = text(c?.url, 500);
@@ -400,18 +412,20 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
               if (!/^https?:\/\//i.test(link || '')) throw new Error('not a product link');
               const name = text(c.name);
               if (!name) throw new Error('no product name');
-              const priceText = text(c.price_text, 50);
-              const price = priceText && /Kč|CZK/i.test(priceText) ? parsePrice(priceText) : null;
+              const shown = await money(text(c.price_text, 50));
+              let price = shown?.czk ?? null;
               const availability = ['available', 'last_piece', 'sold_out'].includes(c.availability) ? c.availability : null;
               // The shop's usual price, only when it is really above today's price (the item is reduced).
-              const regularText = text(c.regular_price_text, 50);
-              const regularRaw = regularText && /Kč|CZK/i.test(regularText) ? parsePrice(regularText) : null;
+              const regularRaw = (await money(text(c.regular_price_text, 50)))?.czk ?? null;
               const regularPrice = regularRaw != null && price != null && regularRaw > price ? regularRaw : null;
               // Already in the app: record today's price (this builds the price history), remember that
               // it is on the wishlist, and whether it is in stock. Nothing else about the product changes.
               const existing = store.sourceByUrl(profile, link);
               if (existing) {
                 store.markFromWishlist(existing.id);
+                // Same price in the shop's own currency: the same CZK price as before (only the rate moved).
+                if (shown?.currency && existing.foreign_currency === shown.currency && existing.foreign_price === shown.amount && existing.price != null) price = existing.price;
+                if (shown?.currency && price != null) store.setForeignPrice(existing.id, shown.amount, shown.currency);
                 if (availability) store.setAvailability(existing.id, availability);
                 if (price != null) store.setRegularPrice(existing.id, regularPrice); // no longer reduced: cleared
                 const changed = price != null && store.updatePrice(existing.id, price);
@@ -422,7 +436,8 @@ export function createApp(store, { uploadDir = process.env.UPLOAD_DIR || 'upload
               const imageUrl = await keepImage(text(c.image_url, 1000));
               if (alreadySaved(profile, link)) { await dropImage(imageUrl); results.push({ url: link, status: 'already in your list' }); continue; }
               const itemId = store.createItem(profile, { name, brand: text(c.brand), color: text(c.color), sizes: text(c.size, 100), image_url: imageUrl });
-              store.addSource(itemId, { shop, shop_type: shopType(shop), url: link, price, origin: 'wishlist', availability, regular_price: regularPrice });
+              const sourceId = store.addSource(itemId, { shop, shop_type: shopType(shop), url: link, price, origin: 'wishlist', availability, regular_price: regularPrice });
+              if (shown?.currency && price != null) store.setForeignPrice(sourceId, shown.amount, shown.currency);
               results.push({ url: link, status: 'added', id: itemId, name, price, photo: Boolean(imageUrl) });
             } catch (e) {
               results.push({ url: link, status: 'failed', error: e.message || String(e) });

@@ -63,7 +63,7 @@ async function runCheck() {
   // Lets wishlists load all their products in a hidden tab (see hidden-tab.js). Only during the check.
   const HELPER = 'hidden-tab-loading';
   await chrome.scripting.unregisterContentScripts({ ids: [HELPER] }).catch(() => {});
-  await chrome.scripting.registerContentScripts([{ id: HELPER, matches: ['https://*.zalando.cz/*', 'https://*.answear.cz/*'], js: ['hidden-tab.js'], runAt: 'document_start', world: 'MAIN', persistAcrossSessions: false }]).catch(() => {});
+  await chrome.scripting.registerContentScripts([{ id: HELPER, matches: ['https://*.zalando.cz/*', 'https://*.answear.cz/*', 'https://*.shopbop.com/*'], js: ['hidden-tab.js'], runAt: 'document_start', world: 'MAIN', persistAcrossSessions: false }]).catch(() => {});
   try {
     for (const [shop, url] of pages) {
       let tab;

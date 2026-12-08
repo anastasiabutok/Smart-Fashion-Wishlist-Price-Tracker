@@ -57,7 +57,7 @@ $('go').onclick = async () => {
   // Only products on the wishlist itself are imported. Products you only looked at ("recently
   // viewed") or that the shop suggests are never sent, and a page without a wishlist sends nothing.
   if (r.noWishlist) {
-    out.textContent = 'No wishlist found on this page. Open your wishlist (favourites) in Zalando or Answear, then click Send.';
+    out.textContent = 'No wishlist found on this page. Open your wishlist in Zalando, Answear or Shopbop (My Hearts), then click Send.';
     return;
   }
   // Remember this wishlist for the daily check.

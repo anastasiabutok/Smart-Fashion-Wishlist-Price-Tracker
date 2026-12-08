@@ -54,6 +54,10 @@ export function openDb(path = 'data.sqlite') {
   if (!sourceColumns.includes('availability')) db.exec('ALTER TABLE sources ADD COLUMN availability TEXT');
   // regular_price = the shop's own usual price shown next to a reduced one (null when not reduced).
   if (!sourceColumns.includes('regular_price')) db.exec('ALTER TABLE sources ADD COLUMN regular_price REAL');
+  // A shop priced in another currency (Shopbop in USD): the price as the shop shows it. The CZK price
+  // only changes when this changes, so the exchange rate moving is not a "price change".
+  if (!sourceColumns.includes('foreign_price')) db.exec('ALTER TABLE sources ADD COLUMN foreign_price REAL');
+  if (!sourceColumns.includes('foreign_currency')) db.exec('ALTER TABLE sources ADD COLUMN foreign_currency TEXT');
   // Suggested same-item pairs the person said are not the same ("12-48": the two item ids, smaller first).
   db.exec('CREATE TABLE IF NOT EXISTS match_dismissed (profile TEXT NOT NULL, pair TEXT NOT NULL, PRIMARY KEY (profile, pair))');
   // Per profile: the email address for target-price alerts.
@@ -180,6 +184,9 @@ export function createStore(db) {
     },
     setTargetNotified(profile, id, price) {
       q('UPDATE items SET target_notified = ? WHERE profile = ? AND id = ?').run(price, profile, id);
+    },
+    setForeignPrice(sourceId, amount, currency) {
+      q('UPDATE sources SET foreign_price = ?, foreign_currency = ? WHERE id = ?').run(amount, currency, sourceId);
     },
     setRegularPrice(sourceId, regularPrice) {
       q('UPDATE sources SET regular_price = ? WHERE id = ?').run(regularPrice, sourceId);

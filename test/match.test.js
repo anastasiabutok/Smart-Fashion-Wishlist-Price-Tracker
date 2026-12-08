@@ -114,3 +114,18 @@ test('another size, material or style of the same model line is only similar (Ro
   assert.deepEqual(variantDiffers({ name: 'PERRY MINI TOTE' }, { name: 'Kožená kabelka Perry' }, { clash: true }), []);
   assert.deepEqual(variantDiffers({ name: 'Perry Small' }, { name: 'Perry Large' }, { clash: true }), ['size']);
 });
+
+test('English product names (Shopbop) get their category too', async () => {
+  const { productCategory } = await import('../src/match.js');
+  const cat = (name) => productCategory({ name, urls: ['https://www.shopbop.com/x/vp/v=1/1.htm'] });
+  assert.equal(cat('Eyelet Tank'), 'Clothing');
+  assert.equal(cat('Maya Quilted Vest'), 'Clothing');
+  assert.equal(cat('Braddock Pants'), 'Clothing');
+  assert.equal(cat('Veda Sundress'), 'Clothing');
+  assert.equal(cat('August Booties'), 'Shoes');
+  assert.equal(cat('Romy Stud Mary Jane Flats'), 'Shoes');
+  assert.equal(cat('Romy Zip Card Case'), 'Wallets');
+  assert.equal(cat('Beaded Baroque Pearl Choker'), 'Jewellery');
+  assert.equal(cat('Strawberry Keychain'), 'Accessories');
+  assert.equal(cat('Lido Triangle Bikini Top'), 'Lingerie, swim & nightwear');
+});

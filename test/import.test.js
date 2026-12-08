@@ -94,7 +94,7 @@ test('POST /api/import-cards saves wishlist cards without opening product pages'
   const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0]);
   const asked = [];
   const { server, send } = await (async () => {
-    const app = http.createServer(createApp(createStore(openDb(':memory:')), { uploadDir: mkdtempSync(join(tmpdir(), 'imp-')), importDelayMs: 0, fetchFn: async (u) => { asked.push(String(u)); return new Response(jpeg, { status: 200 }); } }));
+    const app = http.createServer(createApp(createStore(openDb(':memory:')), { uploadDir: mkdtempSync(join(tmpdir(), 'imp-')), importDelayMs: 0, ratesFn: async () => ({ EUR: 25 }), fetchFn: async (u) => { asked.push(String(u)); return new Response(jpeg, { status: 200 }); } }));
     await new Promise((r) => app.listen(0, r));
     const post = (body) => fetch(`http://127.0.0.1:${app.address().port}/api/import-cards`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-profile': 'nasta' }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, json: await r.json() }));
     return { server: app, send: post };
@@ -103,7 +103,7 @@ test('POST /api/import-cards saves wishlist cards without opening product pages'
   const first = await send({ cards: [...cards, { url: 'javascript:alert(1)', name: 'x' }, { url: 'https://www.zalando.cz/x-ab1234567-a11.html', name: '' }, { ...cards[0], url: 'https://www.zalando.cz/y-ab1234567-b11.html', price_text: '99 €' }] });
   assert.equal(first.status, 200);
   assert.deepEqual(first.json.results.map((r) => r.status), ['added', 'added', 'added', 'failed', 'failed', 'added']);
-  assert.deepEqual(first.json.results.map((r) => r.price), [2665, 3000, 1999, undefined, undefined, null]); // only CZK prices are kept
+  assert.deepEqual(first.json.results.map((r) => r.price), [2665, 3000, 1999, undefined, undefined, 2475]); // other currencies at the bank's rate (99 € × 25)
   assert.deepEqual(first.json.results.map((r) => r.photo), [true, true, false, undefined, undefined, true]);
   assert.ok(asked.every((u) => u.startsWith('https://img01.ztat.net/')), 'only photos are fetched, never product pages');
   const again = await send({ cards });
@@ -256,4 +256,36 @@ test('a reduced price is saved with the shop\'s usual price, and cleared when th
   assert.equal(listed.change.date, new Date().toISOString().slice(0, 10));
   assert.equal(listed.sale.percent, 50);
   server.close();
+});
+
+test('Shopbop "My Hearts": brand and name before the price, sale and usual price in dollars, sold out', async () => {
+  const { productCards } = await import('../extension/collect.js');
+  const { readFileSync } = await import('node:fs');
+  const raw = JSON.parse(readFileSync(new URL('./fixtures/shopbop-hearts-cards.json', import.meta.url)));
+  const cards = productCards(raw, 'https://www.shopbop.com/my-hearts');
+  assert.deepEqual(cards.map((c) => [c.brand, c.name, c.price_text, c.regular_price_text, c.availability]), [
+    ['Hill House Home', 'The Lucille Dress', '$174.00', '$348.00', 'available'],
+    ['Veronica Beard', 'Braddock Pants', '$498.00', null, 'available'],
+    ['Carelli', 'Ruth Faux Fur Coat', '$1,428.00', null, 'sold_out'],
+  ], 'not-hearted products are left out');
+  assert.equal(cards[0].url, 'https://www.shopbop.com/lucille-dress-hill-house-home/vp/v=1/1523163076.htm');
+});
+
+test('dollar prices are converted to CZK; a new exchange rate alone is not a price change', async (t) => {
+  let usd = 20;
+  const server = http.createServer(createApp(createStore(openDb(':memory:')), { uploadDir: mkdtempSync(join(tmpdir(), 'sb-')), ratesFn: async () => ({ USD: usd }), fetchFn: async () => new Response('', { status: 404 }) }));
+  await new Promise((r) => server.listen(0, r));
+  t.after(() => server.close());
+  const send = (cards) => fetch(`http://127.0.0.1:${server.address().port}/api/import-cards`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-profile': 'nasta' }, body: JSON.stringify({ cards }) }).then((r) => r.json());
+  const card = { url: 'https://www.shopbop.com/lucille-dress-hill-house-home/vp/v=1/1523163076.htm', brand: 'Hill House Home', name: 'The Lucille Dress', price_text: '$174.00', regular_price_text: '$348.00', availability: 'available' };
+  const first = await send([card]);
+  assert.equal(first.results[0].status, 'added');
+  assert.equal(first.results[0].price, 3480); // 174 × 20
+  usd = 21;
+  const again = await send([card]);
+  assert.equal(again.results[0].status, 'already in your list', 'same dollar price, only the rate moved');
+  assert.equal(again.results[0].price, 3480);
+  const cheaper = await send([{ ...card, price_text: '$150.00' }]);
+  assert.equal(cheaper.results[0].status, 'price changed');
+  assert.equal(cheaper.results[0].price, 3150); // 150 × 21
 });

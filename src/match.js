@@ -73,15 +73,15 @@ export function googleQuery(p) {
 // bag, not a top.
 const CATEGORIES = [
   ['Bags', 'kabelka kabelky taska tasky tasticka batoh ledvinka kufr psanicko bag bags handbag tote crossbody shopper hobo clutch satchel kosikova'],
-  ['Wallets', 'penezenka penezenky wallet pouzdro klicenka cardholder'],
+  ['Wallets', 'penezenka penezenky wallet pouzdro klicenka cardholder card wallets coin'],
   ['Belts', 'pasek opasek belt'],
-  ['Shoes', 'boty obuv baleriny tenisky sneakers sandaly sandal pantofle zabky lodicky kozacky kotnikove mokasiny polobotky loafers espadrilky slides pumps boots shoes'],
+  ['Shoes', 'boty obuv baleriny tenisky sneakers sandaly sandal pantofle zabky lodicky kozacky kotnikove mokasiny polobotky loafers espadrilky slides pumps boots shoes booties bootie boot flats mules mule heels sandals sneaker loafer clogs slingbacks oxfords'],
   ['Watches', 'hodinky watch watches'],
   ['Sunglasses', 'bryle sunglasses'],
-  ['Jewellery', 'naramek nausnice nahrdelnik prsten retizek sperk bracelet earrings necklace ring'],
-  ['Accessories', 'sala satek rukavice palcaky cepice klobouk ksiltovka celenka kukla kravata scarf gloves hat cap balaclava'],
-  ['Lingerie, swim & nightwear', 'pyzamo pyzamovy pyzamova podprsenka podprsenky kalhotky tanga boxerky bikiny bikin plavky ponozky puncochy podkolenky zupan bra'],
-  ['Clothing', 'saty svetr kalhoty bunda sukne dziny bluza tricko triko polotricko top kosile kosilova halenka mikina kardigan kabat kratasy sortky legin vesta overal sako blejzr tilko body dress sweater trousers jeans jacket skirt shirt blouse coat cardigan knit tee leg legging leginy rolak trenckot'],
+  ['Jewellery', 'naramek nausnice nahrdelnik prsten retizek sperk bracelet earrings necklace ring choker pendant anklet brooch hoops cuff'],
+  ['Accessories', 'sala satek rukavice palcaky cepice klobouk ksiltovka celenka kukla kravata scarf gloves hat cap balaclava keychain keyring beanie headband scrunchie'],
+  ['Lingerie, swim & nightwear', 'pyzamo pyzamovy pyzamova podprsenka podprsenky kalhotky tanga boxerky bikiny bikin plavky ponozky puncochy podkolenky zupan bra bikini swimsuit swimwear briefs thong robe pajama pajamas pyjama'],
+  ['Clothing', 'saty svetr kalhoty bunda sukne dziny bluza tricko triko polotricko top kosile kosilova halenka mikina kardigan kabat kratasy sortky legin vesta overal sako blejzr tilko body dress sweater trousers jeans jacket skirt shirt blouse coat cardigan knit tee leg legging leginy rolak trenckot tank vest pants pant pully pullover sundress shorts hoodie sweatshirt jumpsuit romper blazer trench parka puffer bodysuit cami camisole tunic turtleneck gilet joggers sweatpants tshirt'],
 ];
 export const CATEGORY_ORDER = [...CATEGORIES.map(([c]) => c), 'Other'];
 export function productCategory(p) {

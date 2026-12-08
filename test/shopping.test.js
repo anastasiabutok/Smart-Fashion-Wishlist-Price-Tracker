@@ -167,14 +167,22 @@ test('a vague Google product is opened: its shops\' own titles confirm the model
     return new Response('<html></html>', { status: 200 });
   }, 'test-key');
   const belt = (await call('POST', 'items', { name: 'Oboustranný kožený pásek Tory Burch 1" Miller Reversible', brand: 'Tory Burch', color: 'černá', sources: [{ shop: 'Answear', price: 6299, url: 'https://answear.cz/p/oboustranny-kozeny-pasek-miller-reversible-cerna-1' }] })).json;
-  const google = (await call('POST', `items/${belt.id}/search-other-shops`)).json.shops.find((s) => s.shop === 'Google Shopping');
+  // The normal click: one search, nothing exact in Google's vague titles, so "Search harder" is offered.
+  const quick = (await call('POST', `items/${belt.id}/search-other-shops`)).json.shops.find((s) => s.shop === 'Google Shopping');
+  assert.equal(asked.filter((u) => u.includes('serpapi.com')).length, 1, 'one search per click');
+  assert.deepEqual(quick.results, []);
+  assert.equal(quick.can_search_harder, true);
+  // "Search harder": Google's page for the vague product names the model at each shop.
+  const google = (await call('POST', `items/${belt.id}/search-other-shops?deep=1`)).json.shops.find((s) => s.shop === 'Google Shopping');
+  assert.ok(asked.filter((u) => u.includes('serpapi.com')).length <= 1 + 3, 'at most 3 more');
+  assert.equal(google.can_search_harder, false);
   assert.deepEqual(google.results.map((x) => [x.shop, Math.round(x.price), x.delivery == null ? null : Math.round(x.delivery)]), [['Farfetch', 5613, 293], ['Federico.cz', 8282, null]]);
   assert.equal(google.results[0].url, 'https://www.farfetch.com/cz/shopping/men/tory-burch-1-miller-reversible-belt-item-19050520', 'the shop\'s own link');
   assert.ok(google.results.every((x) => !('token' in x)));
   const serpCalls = asked.filter((u) => u.includes('serpapi.com'));
   assert.ok(serpCalls.every((u) => new URL(u).searchParams.get('location') === 'Prague,Prague,Czechia'), 'searched as from Prague');
 
-  // Clicking again within 12 hours: same answer, no more searches.
+  // Clicking again within 7 days (even after a restart, it is saved): same answer, no more searches.
   const before = asked.filter((u) => u.includes('serpapi.com')).length;
   const again = (await call('POST', `items/${belt.id}/search-other-shops`)).json.shops.find((s) => s.shop === 'Google Shopping');
   assert.equal(again.from_cache, true);
@@ -225,4 +233,36 @@ test('a Google result that only links to Google\'s page opens the shop\'s own pa
   const other = await go({ t: 'made-up', shop: 'StyleMe', q: 'Coach Brooklyn' });
   assert.match(other.headers.get('location'), /^https:\/\/www\.google\.com\/search\?q=StyleMe\+Coach\+Brooklyn/);
   assert.equal(immersive() - searchesBefore, 1);
+});
+
+test('saved Google results survive a restart, Refresh searches again, and every search is counted', async (t) => {
+  const before = process.env.SERPAPI_KEY;
+  process.env.SERPAPI_KEY = 'test-key';
+  t.after(() => { if (before === undefined) delete process.env.SERPAPI_KEY; else process.env.SERPAPI_KEY = before; });
+  let searches = 0;
+  const json = { shopping_results: [{ title: 'Coach Brooklyn Shoulder Bag 39 hnědá', source: 'StyleMe', link: 'https://styleme.test/b39', price: '9 000 Kč', extracted_price: 9000 }] };
+  const fetchFn = async (u) => { if (String(u).includes('serpapi.com/search')) { searches++; return new Response(JSON.stringify(json), { status: 200 }); } return new Response('<html></html>', { status: 200 }); };
+  const dbFile = join(mkdtempSync(join(tmpdir(), 'cache-')), 'db.sqlite');
+  const start = async () => {
+    const store = createStore(openDb(dbFile));
+    const server = http.createServer(createApp(store, { uploadDir: mkdtempSync(join(tmpdir(), 'shop-')), fetchFn, ratesFn: async () => ({ EUR: 25 }) }));
+    await new Promise((r) => server.listen(0, r));
+    t.after(() => server.close());
+    const call = (method, path, body) => fetch(`http://127.0.0.1:${server.address().port}/api/${path}`, { method, headers: { 'content-type': 'application/json', 'x-profile': 'nasta' }, body: body ? JSON.stringify(body) : undefined }).then((r) => r.json());
+    return { store, call };
+  };
+  const one = await start();
+  const item = await one.call('POST', 'items', brooklyn);
+  const google = (r) => r.shops.find((s) => s.shop === 'Google Shopping');
+  assert.equal(google(await one.call('POST', `items/${item.id}/search-other-shops`)).from_cache, undefined);
+  assert.equal(searches, 1);
+  // "Restart": a new app on the same database file.
+  const two = await start();
+  const saved = google(await two.call('POST', `items/${item.id}/search-other-shops`));
+  assert.equal(saved.from_cache, true);
+  assert.ok(saved.searched_at);
+  assert.equal(searches, 1, 'no search after a restart');
+  await two.call('POST', `items/${item.id}/search-other-shops?refresh=1`);
+  assert.equal(searches, 2, 'Refresh searches again');
+  assert.equal(two.store.usage().click, 2);
 });

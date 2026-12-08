@@ -503,7 +503,8 @@ async function alertsView() {
   };
   view.innerHTML = `<div class="card"><p class="muted">${emailNote}</p></div>
     <div class="card"><h2 style="margin-top:0">★ Watched in other shops</h2>
-      <p class="muted">Star up to ${r.watch_max} products (“☆ Watch other shops” on a product). Each is compared across all shops every ${r.every_hours / 24} days, and you get an email when another shop's delivered price beats yours or reaches your target.${a.google ? ` Google searches left this month: ${a.searches_left ?? 'unknown'}; checks stop at ${r.reserve} so you keep some for your own clicks.` : ''}</p>
+      <p class="muted">Star up to ${r.watch_max} products (“☆ Watch other shops” on a product). Each is compared across all shops ${r.every_hours <= 24 ? 'every day' : `about every ${Math.round(r.every_hours / 24 * 2) / 2} days`}, and you get an email when another shop's delivered price beats yours or reaches your target. Items where no other shop was found ${r.empty_after} times in a row are checked weekly.</p>
+      ${a.google ? `<p class="muted small">Google searches this month: watch list ${a.usage.watch} of ${r.watch_budget} · your Compare clicks ${a.usage.click} · shop links ${a.usage.link}. Left on your plan: ${a.searches_left ?? 'unknown'} (checks pause below ${r.reserve}). Compare results are saved for ${r.cache_days} days, so opening them again is free.</p>` : ''}
       ${a.watched.map(row).join('') || '<p class="mute">Nothing starred yet. Open a product and tap “☆ Watch other shops”.</p>'}
       ${a.watched.length ? '<button id="check-now" type="button" class="primary">Check them now</button><p id="check-msg" class="muted" role="status"></p>' : ''}</div>
     <div class="card"><h2 style="margin-top:0">Weekly email</h2>
@@ -639,14 +640,24 @@ function lystLinks(i) {
 // A Google Shopping result without the shop's own link goes through the app, which finds the shop's page.
 const shopLink = (x) => (x.go ? `/go?${new URLSearchParams({ t: x.go, shop: x.shop ?? '', q: x.name ?? '' })}` : safeUrl(x.url));
 
+// How fresh the Google results are, and the two ways to spend a search on purpose.
+function googleLine(g) {
+  if (!g) return '';
+  const days = Math.floor((Date.now() - Date.parse(g.searched_at)) / 86400000);
+  const age = g.from_cache ? (days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`) : 'just now';
+  return `<p class="muted">Google Shopping: searched ${age}${g.from_cache ? ', saved result (no search used)' : g.searches_used ? `, used ${g.searches_used} search${g.searches_used > 1 ? 'es' : ''}` : ''}.
+    ${g.can_search_harder ? '<button class="link" type="button" data-google="deep">Search harder (up to 3 searches)</button> · ' : ''}${g.from_cache ? '<button class="link" type="button" data-google="refresh">Refresh (1 search)</button>' : ''}</p>`;
+}
+
 // Why a result of the same model line is only "similar".
 const VARIANT_LABEL = { size: 'other size', material: 'other material', style: 'other style', unnamed: 'bag type not named' };
 
-async function compareInto(box, i, onAdded) {
-  box.innerHTML = '<p class="muted">Searching the other shops…</p>';
+// opts.refresh: search Google again (1 search); opts.deep: "Search harder" (up to 3 searches).
+async function compareInto(box, i, onAdded, opts = {}) {
+  box.innerHTML = `<p class="muted">${opts.deep ? 'Searching harder…' : 'Searching the other shops…'}</p>`;
   let r;
   try {
-    r = await api('POST', `/items/${i.id}/search-other-shops`);
+    r = await api('POST', `/items/${i.id}/search-other-shops${opts.deep ? '?deep=1' : opts.refresh ? '?refresh=1' : ''}`);
   } catch (err) {
     r = { shops: [], note: err.message }; // e.g. no model name to search for: still show the saved shops
   }
@@ -713,8 +724,11 @@ async function compareInto(box, i, onAdded) {
     + (others.length ? `<h2>Same model, other colours</h2>${others.map((x) => row(x, -1)).join('')}` : '')
     + notes.map((t) => `<p class="muted">${esc(t)}</p>`).join('')
     + (r.shops.length ? `<p class="muted">Searched: ${r.shops.map((s) => `<a href="${esc(safeUrl(s.url))}" target="_blank" rel="noopener">${esc(s.shop)}</a>`).join(', ')}. </p>` : '')
+    + googleLine(r.shops.find((s) => s.searched_at))
     + `<p class="muted">Totals are delivered to the Czech Republic: price + delivery, and for shops outside the EU an estimate of customs, VAT and the courier's fee. “delivery ?” means the fee is not known yet. <a href="#/delivery">Check or correct a shop's delivery</a>.</p>`;
   box.onclick = async (e) => {
+    const again = e.target.closest('button[data-google]');
+    if (again) { again.disabled = true; return compareInto(box, i, onAdded, { [again.dataset.google]: true }); }
     const b = e.target.closest('button[data-add]');
     if (!b) return;
     const x = addable[Number(b.dataset.add)];

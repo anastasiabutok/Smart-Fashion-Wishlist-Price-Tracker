@@ -3,12 +3,24 @@
 import { deliveredCost } from '../public/delivery.js';
 
 export const WATCH_MAX = 10;                 // starred items checked automatically
-export const WATCH_EVERY_HOURS = 48;         // each one every two days
+export const WATCH_BUDGET = 150;             // Google searches a month for the watch list (of 250)
+export const CACHE_DAYS = 7;                 // Google results are kept this long
+export const EMPTY_AFTER = 3;                // nothing elsewhere this many times in a row: weekly only
 export const WATCH_PER_RUN = 4;              // at most this many per hourly run
 export const SEARCHES_RESERVE = 40;          // Google searches always left for your own clicks
 export const DIGEST_EVERY_DAYS = 7;
 export const DROP_SHARE = 0.2;               // "dropped" = at least 20 % cheaper than a week ago
 export const SALE_PERCENT = 20;              // "on sale" = the shop shows at least 20 % off
+
+// How often each starred item can be checked so the month's watch budget lasts: the searches left,
+// spread over the hours left in the month, one search per check. At least daily, at most weekly.
+export function watchIntervalHours(watched, used, now = new Date()) {
+  if (!watched) return 24;
+  const end = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
+  const hoursLeft = Math.max(1, (end - now.getTime()) / 3600000);
+  const left = Math.max(1, WATCH_BUDGET - used);
+  return Math.min(168, Math.max(24, Math.ceil((watched * hoursLeft) / left)));
+}
 
 const kc = (n) => `${Math.round(Number(n)).toLocaleString('cs-CZ')} Kč`;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

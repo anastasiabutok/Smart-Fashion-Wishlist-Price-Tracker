@@ -73,6 +73,15 @@ export function openDb(path = 'data.sqlite') {
   if (!itemColumns.includes('watch_checked_at')) db.exec('ALTER TABLE items ADD COLUMN watch_checked_at TEXT');
   if (!itemColumns.includes('watch_best')) db.exec('ALTER TABLE items ADD COLUMN watch_best TEXT');
   if (!itemColumns.includes('watch_notified')) db.exec('ALTER TABLE items ADD COLUMN watch_notified REAL');
+  // How many times in a row a watched item's check found no other shop (then it is checked weekly).
+  if (!itemColumns.includes('watch_empty')) db.exec('ALTER TABLE items ADD COLUMN watch_empty INTEGER NOT NULL DEFAULT 0');
+  // Google Shopping results per product, kept 7 days so opening Compare prices again (or after a
+  // restart) costs no search. deep = it was a "Search harder" search.
+  db.exec('CREATE TABLE IF NOT EXISTS google_cache (profile TEXT NOT NULL, item_id INTEGER NOT NULL, at TEXT NOT NULL, deep INTEGER NOT NULL DEFAULT 0, entry TEXT NOT NULL, PRIMARY KEY (profile, item_id))');
+  // Google product tokens the app handed out (for /go), and the shops' own links once looked up.
+  db.exec('CREATE TABLE IF NOT EXISTS google_links (token TEXT PRIMARY KEY, stores TEXT, at TEXT NOT NULL)');
+  // Google searches the app used per month and purpose: click, watch, link.
+  db.exec('CREATE TABLE IF NOT EXISTS serp_usage (month TEXT NOT NULL, kind TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (month, kind))');
   // Weekly email of price drops and new sales: on unless switched off; when it was last sent and which
   // items were in it as "on sale" (so a sale is announced once).
   const settingColumns = db.prepare('PRAGMA table_info(profile_settings)').all().map((c) => c.name);
@@ -165,6 +174,35 @@ export function createStore(db) {
     },
     setWatchResult(profile, id, best, at) {
       q('UPDATE items SET watch_best = ?, watch_checked_at = ? WHERE profile = ? AND id = ?').run(best ? JSON.stringify(best) : null, at, profile, id);
+    },
+    setWatchEmpty(profile, id, n) {
+      q('UPDATE items SET watch_empty = ? WHERE profile = ? AND id = ?').run(n, profile, id);
+    },
+    googleCacheGet(profile, itemId) {
+      const r = q('SELECT at, deep, entry FROM google_cache WHERE profile = ? AND item_id = ?').get(profile, itemId);
+      return r ? { at: r.at, deep: Boolean(r.deep), entry: JSON.parse(r.entry) } : null;
+    },
+    googleCacheSet(profile, itemId, entry, deep) {
+      q('INSERT INTO google_cache (profile, item_id, at, deep, entry) VALUES (?, ?, ?, ?, ?) ON CONFLICT(profile, item_id) DO UPDATE SET at = excluded.at, deep = excluded.deep, entry = excluded.entry')
+        .run(profile, itemId, new Date().toISOString(), deep ? 1 : 0, JSON.stringify(entry));
+    },
+    shopTokenAdd(token) {
+      q('INSERT OR IGNORE INTO google_links (token, stores, at) VALUES (?, NULL, ?)').run(token, new Date().toISOString());
+    },
+    shopTokenGet(token) {
+      const r = q('SELECT stores FROM google_links WHERE token = ?').get(token);
+      return r ? { stores: r.stores ? JSON.parse(r.stores) : null } : null;
+    },
+    shopTokenResolve(token, stores) {
+      q('UPDATE google_links SET stores = ? WHERE token = ?').run(JSON.stringify(stores), token);
+    },
+    usageAdd(kind, month = new Date().toISOString().slice(0, 7)) {
+      q('INSERT INTO serp_usage (month, kind, n) VALUES (?, ?, 1) ON CONFLICT(month, kind) DO UPDATE SET n = n + 1').run(month, kind);
+    },
+    usage(month = new Date().toISOString().slice(0, 7)) {
+      const out = { click: 0, watch: 0, link: 0 };
+      for (const r of q('SELECT kind, n FROM serp_usage WHERE month = ?').all(month)) out[r.kind] = r.n;
+      return out;
     },
     setWatchNotified(profile, id, total) {
       q('UPDATE items SET watch_notified = ? WHERE profile = ? AND id = ?').run(total, profile, id);

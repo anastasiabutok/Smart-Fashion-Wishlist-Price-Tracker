@@ -132,3 +132,12 @@ test('the weekly email starts quietly: the first run only notes today\'s sales',
   assert.equal(r.nasta.digest.reason, 'nothing new');
   assert.equal(emails.length, 0);
 });
+
+test('the watch list budget: checks are spaced so 150 searches last the month', async () => {
+  const { watchIntervalHours } = await import('../src/alerts.js');
+  const start = new Date('2026-12-01T00:00:00Z'); // 744 hours left in December
+  assert.equal(watchIntervalHours(10, 0, start), 50);   // 10 × 744 / 150
+  assert.equal(watchIntervalHours(3, 0, start), 24);    // never more often than daily
+  assert.equal(watchIntervalHours(10, 140, start), 168); // almost used up: weekly at most
+  assert.equal(watchIntervalHours(0, 0, start), 24);
+});

@@ -1,6 +1,6 @@
 # Price Tracker: spec
 
-Source: Nasta's PRD "Smart Fashion Wishlist & Price Tracker". This file is the build brief for Claude Code: the original MVP 1 brief, then the scope of each later stage. What is built today is described in `README.md`.
+Source: Anastasia's PRD "Smart Fashion Wishlist & Price Tracker". This file is the build brief for Claude Code: the original MVP 1 brief, then the scope of each later stage. What is built today is described in `README.md`.
 
 ## Goal
 Save time. Finding the best price costs the user up to 10 hours a week. The app answers "where is this item cheapest right now?" for any item she finds, keeps her wishlists from several shops in one place, and tells her when a price is worth acting on.
@@ -37,7 +37,7 @@ Out of scope for MVP 1 (later stages took up most of it): push notifications, wi
 - Suggest when two products in the list are the same item at two shops; combine only on confirmation.
 - "Compare prices" lists every shop that has the item, cheapest first: Zalando and Answear searched directly, many more shops through Google Shopping (SerpApi) for the Czech Republic.
 - Only the same item counts: same brand, model name and number, colour that does not clash, and the same version (size, material, bag style); the rest is shown as similar or other colours.
-- Total cost, not just the price (noted by Nasta on 2026-12-07): delivery fee, and for shops outside the EU customs duty, import VAT and the courier's fee; sorted by that total. Shops' fees only where their own delivery page confirmed them; customs is an estimate.
+- Total cost, not just the price (noted by Anastasia Butok on 2026-12-07): delivery fee, and for shops outside the EU customs duty, import VAT and the courier's fee; sorted by that total. Shops' fees only where their own delivery page confirmed them; customs is an estimate.
 
 ## MVP 4: organise and alert (done, December 2026)
 - Items page grouped by category and shop, with filters (on sale, cheaper in the last 2 days, last piece, at target, watched) and sorting.

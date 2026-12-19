@@ -1,5 +1,11 @@
 # Smart Fashion Wishlist & Price Tracker
 
+**[Open the live demo](https://wishlist-price-tracker-demo.nasta-butok.workers.dev)** (no sign-up; runs in your browser with 50 products and prices from December 2026)
+
+![The wishlist: how many prices are down this week, then large product photos with a price graph under each](docs/demo-wishlist.jpg)
+
+![A product page: a large photo, the price now and before, and the price graph with the target](docs/demo-product.jpg)
+
 A personal, mobile-first web app (installable PWA) for someone with hundreds of products on wishlists in several online shops. It keeps every wishlist in one place, tracks prices over time, finds the same item in other shops, shows what it really costs delivered to the Czech Republic, and emails when a price is worth acting on.
 
 Built in four stages (MVPs). The original brief is in `SPEC.md`, with the scope of each stage.

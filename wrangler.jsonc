@@ -2,5 +2,7 @@
   // The public demo (npm run build:demo), hosted as static files on Cloudflare. No server code, no keys.
   "name": "wishlist-price-tracker-demo",
   "compatibility_date": "2026-12-01",
+  // Keep the public workers.dev address on with every deploy.
+  "workers_dev": true,
   "assets": { "directory": "./dist" }
 }

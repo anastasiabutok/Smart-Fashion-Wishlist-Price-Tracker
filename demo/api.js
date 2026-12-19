@@ -1,7 +1,7 @@
 // The public demo's "server": answers the page's /api calls inside the visitor's browser, with sample
 // data and the app's own logic (src/pricing.js, match.js, alerts.js). Nothing is sent anywhere: no shop,
 // no Google, no email. A visitor's changes stay in their own browser (localStorage) until Reset.
-import { rankSources, atOrBelowTarget, allSoldOut, latestChange, saleOf } from '../src/pricing.js';
+import { rankSources, atOrBelowTarget, allSoldOut, latestChange, saleOf, trendPoints } from '../src/pricing.js';
 import { productCategory, searchQueries, suggestMatches, pairKey, variantDiffers } from '../src/match.js';
 import { parsePrice } from '../src/text.js';
 import { bestElsewhere, watchHit, digestPicks, watchIntervalHours, WATCH_MAX, WATCH_BUDGET, CACHE_DAYS, EMPTY_AFTER, SEARCHES_RESERVE, DIGEST_EVERY_DAYS, DROP_SHARE, SALE_PERCENT } from '../src/alerts.js';
@@ -191,7 +191,7 @@ export function handle(s, method, path, b = {}) {
   }
   if (kind === 'items') {
     if (!rawId && method === 'GET') {
-      return [...s.items].sort((x, y) => y.id - x.id).map((i) => { const v = view(s, i); return { ...v, category: productCategory({ ...i, urls: v.sources.map((x) => x.url) }), change: latestChange(historyOf(s, i.id)), history: historyOf(s, i.id) }; });
+      return [...s.items].sort((x, y) => y.id - x.id).map((i) => { const v = view(s, i); return { ...v, category: productCategory({ ...i, urls: v.sources.map((x) => x.url) }), change: latestChange(historyOf(s, i.id)), history: trendPoints(historyOf(s, i.id)) }; });
     }
     if (!rawId) {
       if (!b.name) fail('name is required');

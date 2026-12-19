@@ -95,3 +95,11 @@ test('a shop\'s own discount needs a usual price above today\'s price', () => {
   assert.equal(saleOf({ price: 3000, regular_price: null }), null);
   assert.equal(saleOf(null), null);
 });
+
+test('the small graph keeps the first day, the changes and the last day, at the lowest price per day', async () => {
+  const { trendPoints } = await import('../src/pricing.js');
+  const h = (date, price) => ({ date, price, shop: 'Zalando' });
+  assert.deepEqual(trendPoints([h('2026-12-01', 100), h('2026-12-02', 100), h('2026-12-03', 90), h('2026-12-03', 80), h('2026-12-04', 80), h('2026-12-05', 80)]),
+    [{ date: '2026-12-01', price: 100 }, { date: '2026-12-03', price: 80 }, { date: '2026-12-05', price: 80 }]);
+  assert.deepEqual(trendPoints([]), []);
+});

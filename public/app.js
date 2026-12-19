@@ -4,12 +4,14 @@ const view = document.getElementById('view');
 const titleEl = document.getElementById('title');
 const profileBtn = document.getElementById('profile-btn');
 
-// The new look ("lookbook"), switched on by <html data-look="lookbook">. So far only the demo has it.
-const LOOK = document.documentElement.dataset.look === 'lookbook';
+// The public demo (demo/) runs this same page; it starts with sold-out products shown.
+const DEMO = 'demo' in document.documentElement.dataset;
 
 // --- helpers --------------------------------------------------------------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const money = (n, cur = 'CZK') => (n == null ? '–' : `${Number(n).toLocaleString('cs-CZ', { maximumFractionDigits: LOOK ? 0 : 2 })} ${cur}`);
+const money = (n, cur = 'CZK') => (n == null ? '–' : `${Number(n).toLocaleString('cs-CZ', { maximumFractionDigits: cur === 'CZK' ? 0 : 2 })} ${cur}`);
+// "ROMY PEBBLED TOTE" -> "Romy Pebbled Tote" (Zalando writes names in capitals); others stay as they are.
+const calm = (name) => (/\p{Ll}/u.test(name ?? '') ? name : String(name ?? '').toLowerCase().replace(/(^|[\s/("-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase()));
 // Only allow http(s) links and images from user input.
 const safeUrl = (u) => (/^https?:\/\//i.test(u || '') ? u : '');
 // Photos are either uploaded (served from /uploads/) or an older http(s) link.
@@ -83,7 +85,7 @@ async function itemsView() {
 
   // What the list shows; remembered between visits (only in this browser).
   const saved = (() => { try { return JSON.parse(localStorage.getItem('itemsFilter')) || {}; } catch { return {}; } })();
-  const f = { q: '', shop: 'all', category: 'all', show: LOOK ? 'all' : 'in_stock', sort: 'newest', ...saved };
+  const f = { q: '', shop: 'all', category: 'all', show: DEMO ? 'all' : 'in_stock', sort: 'newest', ...saved };
   const remember = () => { try { localStorage.setItem('itemsFilter', JSON.stringify(f)); } catch { /* private window */ } };
 
   const shopsOf = (i) => [...new Set(i.sources.map((s) => s.shop))];
@@ -114,14 +116,14 @@ async function itemsView() {
     brand: ['Brand A–Z', (a, b) => String(a.brand ?? '').localeCompare(String(b.brand ?? ''), 'cs')],
   };
   const CATEGORY_ORDER = ['Bags', 'Wallets', 'Belts', 'Shoes', 'Clothing', 'Lingerie, swim & nightwear', 'Accessories', 'Jewellery', 'Watches', 'Sunglasses', 'Other'];
-  if (!SHOW[f.show] && !(LOOK && f.show === 'week')) f.show = 'in_stock';
+  if (!SHOW[f.show] && f.show !== 'week') f.show = 'in_stock';
   if (!SORT[f.sort]) f.sort = 'newest';
 
   const plain = (s) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
   const matchesSearch = (i) => !f.q || plain(`${i.brand} ${i.name} ${i.color}`).includes(plain(f.q));
   const count = (list, key) => list.reduce((m, x) => m.set(key(x), (m.get(key(x)) ?? 0) + 1), new Map());
 
-  const lookTile = (i) => {
+  const tile = (i) => {
     const price = priceOf(i);
     const drop = dropOf(i);
     const before = i.sale?.regular ?? (drop ? i.change.from : null);
@@ -129,32 +131,16 @@ async function itemsView() {
     return `<a class="tile${i.sold_out ? ' gone' : ''}" href="#/item/${i.id}">
       <div class="tile-img">${imgUrl(i.image_url) ? `<img src="${esc(imgUrl(i.image_url))}" alt="" loading="lazy">` : ''}
         ${note ? `<span class="pin${i.at_target && !i.sold_out ? ' hit' : ''}">${esc(note)}</span>` : ''}${i.watched ? '<span class="starred" title="Watched in other shops">★</span>' : ''}</div>
-      <div class="tile-text"><span class="tile-name">${esc(i.name)}</span><span class="tile-price${before && !i.sold_out ? ' down' : ''}">${money(price)}</span>
+      <div class="tile-text"><span class="tile-name">${esc(calm(i.name))}</span><span class="tile-price${before && !i.sold_out ? ' down' : ''}">${money(price)}</span>
         <span class="tile-brand">${esc(i.brand ?? '')}</span><span class="tile-was">${before && !i.sold_out ? `<s>${money(before)}</s> −${Math.round((1 - price / before) * 100)} %` : esc((i.best ?? i.last_price)?.shop ?? '')}</span></div>
       ${sparkline(i.history ?? [])}</a>`;
   };
-  const tile = (i) => {
-    if (LOOK) return lookTile(i);
-    const b = i.best;
-    const img = imgUrl(i.image_url);
-    const price = priceOf(i);
-    const drop = dropOf(i);
-    const lastPiece = b?.availability === 'last_piece';
-    return `<a class="tile${i.sold_out ? ' gone' : ''}" href="#/item/${i.id}">
-      <div class="tile-img">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : ''}
-        <div class="tile-flags">${i.sold_out ? '<span class="flag">sold out</span>' : ''}${i.sale ? `<span class="flag sale">sale −${i.sale.percent} %</span>` : ''}${drop ? `<span class="flag good">▼ ${Math.round((drop / i.change.from) * 100)} %${recentDrop(i) ? ' new' : ''}</span>` : ''}${lastPiece ? '<span class="flag warn">last piece</span>' : ''}${i.at_target ? '<span class="flag good">at target</span>' : ''}${cheaperElsewhere(i) != null ? `<span class="flag good">${money(cheaperElsewhere(i).total)} at ${esc(cheaperElsewhere(i).shop)}</span>` : ''}${i.watched ? '<span class="flag star" title="Watched in other shops">★</span>' : ''}</div></div>
-      <div class="tile-brand">${esc(i.brand ?? '')}</div>
-      <div class="tile-name">${esc(i.name)}</div>
-      <div class="tile-price">${price == null ? '–' : i.sold_out ? `<span class="was">${money(price)}</span>` : money(price)}${i.sale ? ` <span class="strike">${money(i.sale.regular)}</span>` : drop ? ` <span class="strike">${money(i.change.from)}</span>` : ''}</div>
-      <div class="tile-shop">${esc((b ?? i.last_price)?.shop ?? '')}${shopsOf(i).length > 1 ? ` · ${shopsOf(i).length} shops` : ''}</div>
-    </a>`;
-  };
 
-  // New look: the page opens with what changed; each sentence is also a filter.
+  // The page opens with what changed; each sentence is also a filter.
   const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
   SHOW.week = ['Cheaper this week', (i) => !i.sold_out && dropOf(i) > 0 && i.change.date >= weekAgo];
   const cheaper = items.filter(SHOW.week[1]).length, hits = items.filter((i) => i.at_target).length;
-  const lead = LOOK ? `<div class="lead"><p><button type="button" data-group="show" data-value="week"><b>${cheaper}</b> ${cheaper === 1 ? 'price is' : 'prices are'} down this week.</button> <button type="button" data-group="show" data-value="target"><b>${hits}</b> ${hits === 1 ? 'is' : 'are'} at your target.</button></p></div>` : '';
+  const lead = `<div class="lead"><p><button type="button" data-group="show" data-value="week"><b>${cheaper}</b> ${cheaper === 1 ? 'price is' : 'prices are'} down this week.</button>${hits ? ` <button type="button" data-group="show" data-value="target"><b>${hits}</b> ${hits === 1 ? 'is' : 'are'} at your target.</button>` : ''}</p></div>`;
 
   view.innerHTML = `${lead}${banner}
     <div class="filters">
@@ -189,16 +175,16 @@ async function itemsView() {
       results.innerHTML = `<p class="empty">Nothing matches.${f.show === 'in_stock' ? '<br>Try “Everything” to include sold-out products.' : ''}</p>`;
       return;
     }
-    if (LOOK || f.category !== 'all') {
+    if (f.category !== 'all' || shown.length <= 60) {
       results.innerHTML = `<div class="grid">${shown.map(tile).join('')}</div>`;
       return;
     }
-    // All categories: one section each, the first six products and a button for the rest.
+    // A long list: one section per category, the first five products and a button for the rest.
     results.innerHTML = CATEGORY_ORDER.map((c) => {
       const inCat = shown.filter((i) => i.category === c);
       if (!inCat.length) return '';
-      return `<section class="cat"><div class="cat-head"><h2>${esc(c)} <span class="mute">${inCat.length}</span></h2>${inCat.length > 6 ? `<button type="button" class="link" data-group="category" data-value="${esc(c)}">Show all</button>` : ''}</div>
-        <div class="grid">${inCat.slice(0, 6).map(tile).join('')}</div></section>`;
+      return `<section class="cat"><div class="cat-head"><h2>${esc(c)}</h2>${inCat.length > 5 ? `<button type="button" class="link" data-group="category" data-value="${esc(c)}">Show all ${inCat.length}</button>` : ''}</div>
+        <div class="grid${inCat.length < 5 ? ' plain' : ''}">${inCat.slice(0, 5).map(tile).join('')}</div></section>`;
     }).join('');
   };
 
@@ -230,7 +216,7 @@ function dailyLow(history) {
   for (const h of history) byDate.set(h.date, Math.min(byDate.get(h.date) ?? Infinity, h.price));
   return [...byDate.entries()].sort((a, b) => a[0].localeCompare(b[0]));
 }
-// New look: a price stays the same until it changes, so the line moves in steps, on a real time scale.
+// A price stays the same until it changes, so the line moves in steps, on a real time scale.
 // x and y are percent of the box. extra: prices that must fit too (the target).
 function priceSteps(pts, extra = []) {
   const t = pts.map(([d]) => Date.parse(d));
@@ -277,32 +263,16 @@ view.addEventListener('pointermove', (e) => {
 
 function trendSvg(history, target) {
   if (!history.length) return '<p class="mute">No price recorded yet.</p>';
-  if (LOOK) return bigChart(history, target);
-  // One point per date: the lowest price read that day.
-  const byDate = new Map();
-  for (const h of history) byDate.set(h.date, Math.min(byDate.get(h.date) ?? Infinity, h.price));
-  const pts = [...byDate.entries()];
-  const readings = `<div class="readings">${history.slice(-8).reverse().map((h) => `<div class="row"><span class="mute">${esc(dayLabel(h.date))} · ${esc(h.shop)}</span><span>${money(h.price)}</span></div>`).join('')}</div>`;
-  if (pts.length < 2) {
-    return `<p class="mute">Tracking since ${esc(dayLabel(pts[0][0]))}: ${history.length} ${history.length === 1 ? 'reading' : 'readings'}, all on that day. The line appears once a price is read on another day: send your wishlist again on a later day (each send records today's price).</p>${readings}`;
-  }
-  const ys = pts.map((p) => p[1]);
-  const lo = Math.min(...ys), hi = Math.max(...ys), span = hi - lo || 1;
-  const line = pts.map(([, y], i) => `${(i / (pts.length - 1)) * 300},${70 - ((y - lo) / span) * 60}`).join(' ');
-  const first = pts[0][1], last = pts[pts.length - 1][1];
-  const change = last === first ? 'no change' : `${last < first ? '▼' : '▲'} ${money(Math.abs(last - first))} since ${dayLabel(pts[0][0])}`;
-  return `<svg class="trend" viewBox="0 0 300 80" preserveAspectRatio="none" role="img" aria-label="Price trend">
-    <polyline points="${line}" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
-    <div class="mute">${change} · lowest ${money(lo)} · highest ${money(hi)} · ${pts.length} days</div>${readings}`;
+  return bigChart(history, target);
 }
 
 const SHOP_SITES = [['Zalando', 'zalando.cz'], ['Answear', 'answear.cz'], ['AboutYou', 'aboutyou.cz'], ['Farfetch', 'farfetch.com'], ['Mytheresa', 'mytheresa.com'], ['Net-a-Porter', 'net-a-porter.com'], ['SSENSE', 'ssense.com'], ['Shopbop', 'shopbop.com'], ['LuisaViaRoma', 'luisaviaroma.com']].map(([name, domain]) => ({ name, domain }));
 
-// New look: name, price now, what it was, and where.
+// Name, price now, what it was, and where.
 function itemHead(i) {
   const best = i.best ?? i.last_price;
   const before = i.sale?.regular;
-  return `<a class="back" href="#/items">Wishlist</a><h2 class="item-name">${esc(i.name)}</h2>
+  return `<a class="back" href="#/items">Wishlist</a><h2 class="item-name">${esc(calm(i.name))}</h2>
     <p class="item-sub">${esc([i.brand, i.color].filter(Boolean).join(', '))}</p>
     ${best ? `<p class="item-price${before ? ' down' : ''}">${money(best.final)}${before ? ` <s>${money(before)}</s>` : ''}</p><p class="item-sub">${i.sold_out ? 'Sold out' : `at ${esc(best.shop)}`}${best.code_used ? ` with code ${esc(best.code_used.code)}` : ''}${i.at_target ? '. At your target.' : ''}</p>` : ''}`;
 }
@@ -337,8 +307,7 @@ async function itemView(id) {
     ${img ? `<img class="hero" src="${esc(img)}" alt="">` : ''}
     <label class="photo-btn">${img ? 'Change photo' : 'Add photo'}<input id="photo-input" type="file" accept="image/*" hidden></label>
     <div class="card">
-      ${LOOK ? itemHead(i) : `<div class="name">${esc(i.name)}${i.at_target ? '<span class="badge good">at or below target</span>' : ''}</div>
-      <div class="mute">${esc([i.brand, i.color].filter(Boolean).join(' · '))}</div>`}
+      ${itemHead(i)}
       ${i.sizes ? `<div class="mute">Sizes: ${esc(i.sizes)}</div>` : ''}
       <div class="watch-line"><button id="watch" type="button" class="watch${i.watched ? ' on' : ''}" aria-pressed="${i.watched}">${i.watched ? '★ Watching other shops' : '☆ Watch other shops'}</button>
         <span class="mute small" id="watch-msg">${i.watched ? (i.watch_best ? `Cheapest elsewhere at the last check (${esc(when(i.watch_checked_at))}): ${money(i.watch_best.total)} delivered at ${esc(i.watch_best.shop)}` : `Checked every 2 days; you get an email when another shop is cheaper. Last check: ${esc(when(i.watch_checked_at))}`) : 'Compared across shops every 2 days, with an email when it is cheaper elsewhere.'}</span></div>
@@ -581,7 +550,7 @@ async function alertsView() {
     const e = w.watch_best;
     const better = e && (own == null || e.total < own * 0.97);
     return `<a class="row" href="#/item/${w.id}" style="color:inherit;text-decoration:none">${img ? `<img class="thumb small" src="${esc(img)}" alt="">` : ''}
-      <div class="grow"><div class="name">${esc([w.brand, w.name].filter(Boolean).join(' '))}</div>
+      <div class="grow"><div class="name">${esc([w.brand, calm(w.name)].filter(Boolean).join(' '))}</div>
         <div class="mute small">${own != null ? `yours ${money(own)}` : 'sold out where you have it'}${w.target_price != null ? ` · target ${money(w.target_price)}` : ''} · checked ${esc(when(w.watch_checked_at))}</div></div>
       <div style="text-align:right">${e ? `<div class="price${better ? ' good-text' : ''}">${money(e.total)}</div><div class="mute small">at ${esc(e.shop)}</div>` : `<div class="mute small">${w.watch_checked_at ? 'no other shop found' : 'waiting for the first check'}</div>`}</div></a>`;
   };
@@ -828,7 +797,7 @@ async function compareView(id) {
   const img = imgUrl(i.image_url);
   view.innerHTML = `<a class="card item" href="#/item/${i.id}" style="text-decoration:none;color:inherit">
       ${img ? `<img class="thumb" src="${esc(img)}" alt="">` : '<div class="thumb"></div>'}
-      <div class="grow"><div class="name">${esc(i.name)}</div><div class="mute">${esc([i.brand, i.color].filter(Boolean).join(' · '))}</div></div></a>
+      <div class="grow"><div class="name">${esc(calm(i.name))}</div><div class="mute">${esc([i.brand, i.color].filter(Boolean).join(' · '))}</div></div></a>
     <div class="card" id="compare-box"></div>
     <div class="card">${lystLinks(i)}<a class="mute" href="#/item/${i.id}">Paste a shop's link on the product page</a></div>`;
   await compareInto(view.querySelector('#compare-box'), i, () => compareView(id));
@@ -849,7 +818,7 @@ async function matchesView() {
     return `<a class="side" href="#/item/${i.id}" style="text-decoration:none;color:inherit">
       ${img ? `<img class="side-img" src="${esc(img)}" alt="" loading="lazy">` : '<div class="side-img"></div>'}
       <div class="mute">${esc(i.sources.map((x) => x.shop).join(', '))}</div>
-      <div class="name">${esc(i.name)}</div>
+      <div class="name">${esc(calm(i.name))}</div>
       <div class="mute">${esc([i.brand, i.color].filter(Boolean).join(' · '))}</div>
       <div class="price">${money(s.price, s.currency)}</div></a>`;
   };
@@ -886,10 +855,9 @@ async function route() {
   profileBtn.textContent = profile();
   view.onclick = null;
   view.onsubmit = null;
-  view.dataset.page = page || 'items';
-  // The Items grid may use a wider screen; other pages stay narrow and readable.
+  // The styles give the wishlist and product pages the whole width.
   const isList = !['item', 'add', 'import', 'codes', 'matches', 'compare', 'delivery', 'alerts'].includes(page);
-  view.classList.toggle('wide', isList);
+  view.dataset.page = isList ? 'items' : page;
   try {
     if (page === 'item') await itemView(id);
     else if (page === 'add') addView();

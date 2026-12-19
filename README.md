@@ -39,7 +39,7 @@ Built in four stages (MVPs). The original brief is in `SPEC.md`, with the scope 
 
 ### MVP 4: Organise and alert (December 2026)
 *Tell me when it matters.*
-- **Items** page: photo grid grouped by category, shop and category filters, filters such as on sale, cheaper in the last 2 days, last piece, at target, and sorting.
+- **Wishlist** page: opens with how many prices are down this week, then large photos with a small price graph each, grouped by category; shop and category filters, filters such as on sale, cheaper in the last 2 days, last piece, at target, and sorting.
 - **Target-price email** when a shop you can buy from reaches your target.
 - **Watch list** (★, up to 10 products): compared across all shops automatically, with an email when another shop's delivered price beats yours or reaches the target.
 - **Weekly email**: products 20 % or more cheaper than a week before, and products newly on sale by 20 % or more.
@@ -49,7 +49,7 @@ Built in four stages (MVPs). The original brief is in `SPEC.md`, with the scope 
 Requires Node 22.5+ (uses built-in `node:sqlite`, no npm install needed).
 
     npm start        # http://localhost:3000 (PORT, DB_PATH env vars optional)
-    npm test         # 106 automated tests
+    npm test         # 107 automated tests
 
 On a phone on the same Wi-Fi open `http://<computer-ip>:3000` and use "Add to Home Screen".
 
@@ -75,7 +75,7 @@ Copy `.env.example` to `.env`, put the keys after the `=`, and restart the app. 
 - `RESEND_API_KEY`: emails through [Resend](https://resend.com) (free: 3,000 a month). Create the account with the address you want alerts at: without your own domain, Resend only delivers to that address. Save the same address under "Email me at" on any product. Links in emails point to `APP_URL` (default http://localhost:3000).
 
 ## Public demo
-`npm run build:demo` builds a static demo into `dist/`: the same pages and the same price, matching and delivery logic, running entirely in the visitor's browser. It shows 50 real products with prices recorded in December 2026 (`demo/mine/`, made by `demo/export-mine.mjs`) in a new design (`demo/theme.css`). It has no server, keys or emails; a visitor's changes stay in their own browser until Reset. Product photos belong to their shops and brands; `node demo/build.mjs` builds the same demo with made-up products and free Unsplash photos instead.
+`npm run build:demo` builds a static demo into `dist/`: the same pages and the same price, matching and delivery logic, running entirely in the visitor's browser. It shows 50 real products with prices recorded in December 2026 (`demo/mine/`, made by `demo/export-mine.mjs`). It has no server, keys or emails; a visitor's changes stay in their own browser until Reset. Product photos belong to their shops and brands; `node demo/build.mjs` builds the same demo with made-up products and free Unsplash photos instead.
 
 It is hosted on Cloudflare as static files (`wrangler.jsonc`): connect the repository under Workers & Pages with build command `npm run build:demo` and deploy command `npx wrangler deploy`.
 

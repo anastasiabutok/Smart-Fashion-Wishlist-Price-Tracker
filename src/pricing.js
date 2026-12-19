@@ -87,3 +87,12 @@ export function saleOf(source) {
 
 // Sold out everywhere it is known; unknown stock counts as available.
 export const allSoldOut = (sources) => sources.length > 0 && sources.every(soldOut);
+
+// For the small graphs in the list: the lowest price per day, keeping only the first day, the changes
+// and the last day. history is oldest first.
+export function trendPoints(history) {
+  const byDay = new Map();
+  for (const h of history) byDay.set(h.date, Math.min(byDay.get(h.date) ?? Infinity, h.price));
+  const days = [...byDay].map(([date, price]) => ({ date, price }));
+  return days.filter((d, i) => i === 0 || i === days.length - 1 || d.price !== days[i - 1].price);
+}

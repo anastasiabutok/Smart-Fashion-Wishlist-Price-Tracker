@@ -1,0 +1,8 @@
+
+/* Only in the public demo */
+#demo-bar { background:var(--ink); color:#fff; font-size:13px; padding:8px var(--edge); display:flex; flex-wrap:wrap; gap:2px 18px; }
+#demo-bar span { margin-right:auto; }
+#demo-bar a, #demo-bar button { color:inherit; background:none; border:0; padding:0; text-decoration:underline; text-underline-offset:3px; }
+#profile-btn, .photo-btn { display:none; }
+footer { border-top:1px solid var(--line); padding:20px var(--edge) 40px; font-size:13px; color:var(--mute); max-width:none; }
+@media (max-width:760px) { footer { padding-bottom:88px; } }

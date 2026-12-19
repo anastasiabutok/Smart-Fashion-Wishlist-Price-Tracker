@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node --no-warnings --env-file-if-exists=.env src/server.js",
+    "build:demo": "node demo/build.mjs --mine",
     "test": "node --no-warnings --test test/*.test.js"
   }
 }

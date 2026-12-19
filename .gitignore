@@ -3,3 +3,5 @@ data.sqlite*
 node_modules
 uploads
 .env
+dist
+.wrangler

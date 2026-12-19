@@ -4,9 +4,12 @@ const view = document.getElementById('view');
 const titleEl = document.getElementById('title');
 const profileBtn = document.getElementById('profile-btn');
 
+// The new look ("lookbook"), switched on by <html data-look="lookbook">. So far only the demo has it.
+const LOOK = document.documentElement.dataset.look === 'lookbook';
+
 // --- helpers --------------------------------------------------------------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const money = (n, cur = 'CZK') => (n == null ? '–' : `${Number(n).toLocaleString('cs-CZ', { maximumFractionDigits: 2 })} ${cur}`);
+const money = (n, cur = 'CZK') => (n == null ? '–' : `${Number(n).toLocaleString('cs-CZ', { maximumFractionDigits: LOOK ? 0 : 2 })} ${cur}`);
 // Only allow http(s) links and images from user input.
 const safeUrl = (u) => (/^https?:\/\//i.test(u || '') ? u : '');
 // Photos are either uploaded (served from /uploads/) or an older http(s) link.
@@ -80,7 +83,7 @@ async function itemsView() {
 
   // What the list shows; remembered between visits (only in this browser).
   const saved = (() => { try { return JSON.parse(localStorage.getItem('itemsFilter')) || {}; } catch { return {}; } })();
-  const f = { q: '', shop: 'all', category: 'all', show: 'in_stock', sort: 'newest', ...saved };
+  const f = { q: '', shop: 'all', category: 'all', show: LOOK ? 'all' : 'in_stock', sort: 'newest', ...saved };
   const remember = () => { try { localStorage.setItem('itemsFilter', JSON.stringify(f)); } catch { /* private window */ } };
 
   const shopsOf = (i) => [...new Set(i.sources.map((s) => s.shop))];
@@ -111,14 +114,27 @@ async function itemsView() {
     brand: ['Brand A–Z', (a, b) => String(a.brand ?? '').localeCompare(String(b.brand ?? ''), 'cs')],
   };
   const CATEGORY_ORDER = ['Bags', 'Wallets', 'Belts', 'Shoes', 'Clothing', 'Lingerie, swim & nightwear', 'Accessories', 'Jewellery', 'Watches', 'Sunglasses', 'Other'];
-  if (!SHOW[f.show]) f.show = 'in_stock';
+  if (!SHOW[f.show] && !(LOOK && f.show === 'week')) f.show = 'in_stock';
   if (!SORT[f.sort]) f.sort = 'newest';
 
   const plain = (s) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
   const matchesSearch = (i) => !f.q || plain(`${i.brand} ${i.name} ${i.color}`).includes(plain(f.q));
   const count = (list, key) => list.reduce((m, x) => m.set(key(x), (m.get(key(x)) ?? 0) + 1), new Map());
 
+  const lookTile = (i) => {
+    const price = priceOf(i);
+    const drop = dropOf(i);
+    const before = i.sale?.regular ?? (drop ? i.change.from : null);
+    const note = i.sold_out ? (cheaperElsewhere(i) ? `Sold out, ${money(cheaperElsewhere(i).total)} elsewhere` : 'Sold out') : i.at_target ? 'At your target' : i.best?.availability === 'last_piece' ? 'Last piece' : cheaperElsewhere(i) ? `${money(cheaperElsewhere(i).total)} at ${cheaperElsewhere(i).shop}` : '';
+    return `<a class="tile${i.sold_out ? ' gone' : ''}" href="#/item/${i.id}">
+      <div class="tile-img">${imgUrl(i.image_url) ? `<img src="${esc(imgUrl(i.image_url))}" alt="" loading="lazy">` : ''}
+        ${note ? `<span class="pin${i.at_target && !i.sold_out ? ' hit' : ''}">${esc(note)}</span>` : ''}${i.watched ? '<span class="starred" title="Watched in other shops">★</span>' : ''}</div>
+      <div class="tile-text"><span class="tile-name">${esc(i.name)}</span><span class="tile-price${before && !i.sold_out ? ' down' : ''}">${money(price)}</span>
+        <span class="tile-brand">${esc(i.brand ?? '')}</span><span class="tile-was">${before && !i.sold_out ? `<s>${money(before)}</s> −${Math.round((1 - price / before) * 100)} %` : esc((i.best ?? i.last_price)?.shop ?? '')}</span></div>
+      ${sparkline(i.history ?? [])}</a>`;
+  };
   const tile = (i) => {
+    if (LOOK) return lookTile(i);
     const b = i.best;
     const img = imgUrl(i.image_url);
     const price = priceOf(i);
@@ -134,7 +150,13 @@ async function itemsView() {
     </a>`;
   };
 
-  view.innerHTML = `${banner}
+  // New look: the page opens with what changed; each sentence is also a filter.
+  const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
+  SHOW.week = ['Cheaper this week', (i) => !i.sold_out && dropOf(i) > 0 && i.change.date >= weekAgo];
+  const cheaper = items.filter(SHOW.week[1]).length, hits = items.filter((i) => i.at_target).length;
+  const lead = LOOK ? `<div class="lead"><p><button type="button" data-group="show" data-value="week"><b>${cheaper}</b> ${cheaper === 1 ? 'price is' : 'prices are'} down this week.</button> <button type="button" data-group="show" data-value="target"><b>${hits}</b> ${hits === 1 ? 'is' : 'are'} at your target.</button></p></div>` : '';
+
+  view.innerHTML = `${lead}${banner}
     <div class="filters">
       <input id="f-q" type="search" placeholder="Search brand or product" value="${esc(f.q)}" autocomplete="off">
       <div class="chips scroll" id="f-shop"></div>
@@ -167,7 +189,7 @@ async function itemsView() {
       results.innerHTML = `<p class="empty">Nothing matches.${f.show === 'in_stock' ? '<br>Try “Everything” to include sold-out products.' : ''}</p>`;
       return;
     }
-    if (f.category !== 'all') {
+    if (LOOK || f.category !== 'all') {
       results.innerHTML = `<div class="grid">${shown.map(tile).join('')}</div>`;
       return;
     }
@@ -185,6 +207,7 @@ async function itemsView() {
     if (!b) return;
     f[b.dataset.group] = b.dataset.value;
     if (b.dataset.group === 'shop') f.category = 'all';
+    if (b.dataset.group === 'show') { f.shop = 'all'; f.category = 'all'; view.querySelector('#f-show').value = f.show; view.querySelector('.filters').scrollIntoView({ behavior: 'smooth' }); }
     render();
     if (b.closest('#f-results')) view.querySelector('.filters').scrollIntoView({ behavior: 'smooth' });
   };
@@ -201,8 +224,60 @@ const dayLabel = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('cs-CZ'
 
 // Prices are recorded each time a wishlist is sent (or a price is entered): one reading per shop per
 // day, plus one whenever the price changes. The line needs readings from two different days.
-function trendSvg(history) {
+// The lowest price per day, oldest first: [[date, price]…].
+function dailyLow(history) {
+  const byDate = new Map();
+  for (const h of history) byDate.set(h.date, Math.min(byDate.get(h.date) ?? Infinity, h.price));
+  return [...byDate.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+}
+// New look: a price stays the same until it changes, so the line moves in steps, on a real time scale.
+// x and y are percent of the box. extra: prices that must fit too (the target).
+function priceSteps(pts, extra = []) {
+  const t = pts.map(([d]) => Date.parse(d));
+  const all = [...pts.map(([, v]) => v), ...extra];
+  const lo = Math.min(...all), hi = Math.max(...all);
+  const x = (i) => ((t[i] - t[0]) / (t[t.length - 1] - t[0] || 1)) * 100;
+  const y = (v) => (hi === lo ? 50 : 8 + (1 - (v - lo) / (hi - lo)) * 84);
+  const line = pts.map(([, v], i) => (i ? `H${x(i).toFixed(2)}V${y(v).toFixed(2)}` : `M0 ${y(v).toFixed(2)}`)).join('');
+  return { x, y, lo, hi, line };
+}
+function sparkline(history) {
+  const pts = dailyLow(history);
+  if (pts.length < 2) return '';
+  const first = pts[0][1], last = pts[pts.length - 1][1];
+  const { y, line } = priceSteps(pts);
+  const said = last === first ? 'Price unchanged' : `Price ${last < first ? 'down' : 'up'} from ${money(first)} to ${money(last)}`;
+  return `<div class="spark${last < first ? ' down' : ''}" role="img" aria-label="${esc(said)}"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="${line}"/></svg><i style="top:${y(last).toFixed(1)}%"></i></div>`;
+}
+function bigChart(history, target) {
+  const pts = dailyLow(history);
+  if (pts.length < 2) return `<p class="mute">Tracked since ${esc(dayLabel(pts[0][0]))}. The graph starts with the next price.</p>`;
+  const { x, y, lo, hi, line } = priceSteps(pts, target ? [target] : []);
+  const first = pts[0][1], last = pts[pts.length - 1][1];
+  const low = Math.min(...pts.map((p) => p[1]));
+  return `<div class="chart${last < first ? ' down' : ''}" tabindex="0" role="img" aria-label="Price from ${esc(dayLabel(pts[0][0]))} to today: ${esc(money(first))} to ${esc(money(last))}" data-points="${esc(JSON.stringify(pts.map(([d, v], i) => [x(i), y(v), dayLabel(d), v])))}">
+    <div class="plot"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="area" d="${line}V100H0Z"/><path class="line" d="${line}"/></svg>
+      ${target ? `<div class="goal${y(target) > 80 ? ' low' : ''}" style="top:${y(target)}%"><span>Your target ${money(target)}</span></div>` : ''}
+      <i class="dot" style="left:100%;top:${y(last)}%"></i><div class="cursor" hidden></div></div>
+    <div class="axis"><span>${esc(dayLabel(pts[0][0]))}</span><span class="read" aria-live="polite">${last === first ? 'No change' : `${money(Math.abs(first - last))} ${last < first ? 'less' : 'more'}`} since then. Lowest ${money(low)}.</span><span>Today</span></div></div>`;
+}
+// Moving over the graph shows the price on that day.
+view.addEventListener('pointermove', (e) => {
+  const chart = e.target.closest?.('.chart');
+  if (!chart) return;
+  const plot = chart.querySelector('.plot').getBoundingClientRect();
+  const at = Math.max(0, Math.min(100, ((e.clientX - plot.left) / plot.width) * 100));
+  const [, top, label, price] = JSON.parse(chart.dataset.points).filter((p) => p[0] <= at).pop();
+  const cursor = chart.querySelector('.cursor');
+  cursor.hidden = false;
+  cursor.style.left = `${at}%`;
+  cursor.style.setProperty('--y', `${top}%`);
+  chart.querySelector('.read').textContent = `${money(price)} from ${label}`;
+});
+
+function trendSvg(history, target) {
   if (!history.length) return '<p class="mute">No price recorded yet.</p>';
+  if (LOOK) return bigChart(history, target);
   // One point per date: the lowest price read that day.
   const byDate = new Map();
   for (const h of history) byDate.set(h.date, Math.min(byDate.get(h.date) ?? Infinity, h.price));
@@ -222,6 +297,15 @@ function trendSvg(history) {
 }
 
 const SHOP_SITES = [['Zalando', 'zalando.cz'], ['Answear', 'answear.cz'], ['AboutYou', 'aboutyou.cz'], ['Farfetch', 'farfetch.com'], ['Mytheresa', 'mytheresa.com'], ['Net-a-Porter', 'net-a-porter.com'], ['SSENSE', 'ssense.com'], ['Shopbop', 'shopbop.com'], ['LuisaViaRoma', 'luisaviaroma.com']].map(([name, domain]) => ({ name, domain }));
+
+// New look: name, price now, what it was, and where.
+function itemHead(i) {
+  const best = i.best ?? i.last_price;
+  const before = i.sale?.regular;
+  return `<a class="back" href="#/items">Wishlist</a><h2 class="item-name">${esc(i.name)}</h2>
+    <p class="item-sub">${esc([i.brand, i.color].filter(Boolean).join(', '))}</p>
+    ${best ? `<p class="item-price${before ? ' down' : ''}">${money(best.final)}${before ? ` <s>${money(before)}</s>` : ''}</p><p class="item-sub">${i.sold_out ? 'Sold out' : `at ${esc(best.shop)}`}${best.code_used ? ` with code ${esc(best.code_used.code)}` : ''}${i.at_target ? '. At your target.' : ''}</p>` : ''}`;
+}
 
 async function itemView(id) {
   const i = await api('GET', `/items/${id}`);
@@ -253,14 +337,14 @@ async function itemView(id) {
     ${img ? `<img class="hero" src="${esc(img)}" alt="">` : ''}
     <label class="photo-btn">${img ? 'Change photo' : 'Add photo'}<input id="photo-input" type="file" accept="image/*" hidden></label>
     <div class="card">
-      <div class="name">${esc(i.name)}${i.at_target ? '<span class="badge good">at or below target</span>' : ''}</div>
-      <div class="mute">${esc([i.brand, i.color].filter(Boolean).join(' · '))}</div>
+      ${LOOK ? itemHead(i) : `<div class="name">${esc(i.name)}${i.at_target ? '<span class="badge good">at or below target</span>' : ''}</div>
+      <div class="mute">${esc([i.brand, i.color].filter(Boolean).join(' · '))}</div>`}
       ${i.sizes ? `<div class="mute">Sizes: ${esc(i.sizes)}</div>` : ''}
       <div class="watch-line"><button id="watch" type="button" class="watch${i.watched ? ' on' : ''}" aria-pressed="${i.watched}">${i.watched ? '★ Watching other shops' : '☆ Watch other shops'}</button>
         <span class="mute small" id="watch-msg">${i.watched ? (i.watch_best ? `Cheapest elsewhere at the last check (${esc(when(i.watch_checked_at))}): ${money(i.watch_best.total)} delivered at ${esc(i.watch_best.shop)}` : `Checked every 2 days; you get an email when another shop is cheaper. Last check: ${esc(when(i.watch_checked_at))}`) : 'Compared across shops every 2 days, with an email when it is cheaper elsewhere.'}</span></div>
       <h2>Shops, cheapest first</h2>${rows || '<p class="mute">No shops yet.</p>'}
     </div>
-    <div class="card"><h2 style="margin-top:0">Price trend</h2>${trendSvg(i.history)}</div>
+    <div class="card"><h2 style="margin-top:0">Price trend</h2>${trendSvg(i.history, i.target_price)}</div>
     <div class="card">
       <h2 style="margin-top:0">Find it in other shops</h2>
       <button id="compare" type="button" class="primary">Compare prices in all shops</button>
@@ -802,6 +886,7 @@ async function route() {
   profileBtn.textContent = profile();
   view.onclick = null;
   view.onsubmit = null;
+  view.dataset.page = page || 'items';
   // The Items grid may use a wider screen; other pages stay narrow and readable.
   const isList = !['item', 'add', 'import', 'codes', 'matches', 'compare', 'delivery', 'alerts'].includes(page);
   view.classList.toggle('wide', isList);

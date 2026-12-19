@@ -1,0 +1,6 @@
+{
+  // The public demo (npm run build:demo), hosted as static files on Cloudflare. No server code, no keys.
+  "name": "wishlist-price-tracker-demo",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./dist" }
+}

@@ -2,7 +2,7 @@
 // confirm. Shops name the same product differently (Zalando "PERRY MINI TOTE", Answear "Kožená kabelka
 // Tory Burch Perry"), so a pair is only a suggestion: same brand, at least one shared model word, and
 // colours that do not clearly differ. Nothing is combined without a click.
-import { coloursDiffer } from './extract.js';
+import { coloursDiffer } from './text.js';
 
 const norm = (s) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 

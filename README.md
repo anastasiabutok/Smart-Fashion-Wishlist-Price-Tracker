@@ -43,7 +43,7 @@ Built in four stages (MVPs). The original brief is in `SPEC.md`, with the scope 
 Requires Node 22.5+ (uses built-in `node:sqlite`, no npm install needed).
 
     npm start        # http://localhost:3000 (PORT, DB_PATH env vars optional)
-    npm test         # 104 automated tests
+    npm test         # 106 automated tests
 
 On a phone on the same Wi-Fi open `http://<computer-ip>:3000` and use "Add to Home Screen".
 
@@ -67,6 +67,11 @@ Copy `.env.example` to `.env`, put the keys after the `=`, and restart the app. 
   - Clicking a shop found via Google looks up its own page once (1 search), then the link is kept; "add to item" saves that link.
   - The watch list has its own 150 searches a month: checks are spaced to fit (daily with few starred products, about every 2 days with 10), an item where no other shop was found 3 times in a row is checked weekly, and checks pause while fewer than 40 searches are left on the plan.
 - `RESEND_API_KEY`: emails through [Resend](https://resend.com) (free: 3,000 a month). Create the account with the address you want alerts at: without your own domain, Resend only delivers to that address. Save the same address under "Email me at" on any product. Links in emails point to `APP_URL` (default http://localhost:3000).
+
+## Public demo
+`npm run build:demo` builds a static demo into `dist/`: the same pages and the same price, matching and delivery logic, running entirely in the visitor's browser. It shows 50 real products with prices recorded in December 2026 (`demo/mine/`, made by `demo/export-mine.mjs`) in a new design (`demo/theme.css`). It has no server, keys or emails; a visitor's changes stay in their own browser until Reset. Product photos belong to their shops and brands; `node demo/build.mjs` builds the same demo with made-up products and free Unsplash photos instead.
+
+It is hosted on Cloudflare as static files (`wrangler.jsonc`): connect the repository under Workers & Pages with build command `npm run build:demo` and deploy command `npx wrangler deploy`.
 
 ## Email rules
 - **Target price**: emailed once when a shop you can buy from is at or below the target; again only if it falls further, or after it went back above. Sold-out shops never count.
